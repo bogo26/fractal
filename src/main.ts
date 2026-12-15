@@ -1,0 +1,460 @@
+import './style.css';
+import { Renderer } from './renderer';
+import { SCENES } from './shaders/scenes';
+import { PALETTES, Palette, lerpPalette } from './palettes';
+import { Controls, clamp } from './controls';
+import { AudioEngine, type AudioSourceKind } from './input/audio';
+import { CameraController } from './input/camera';
+import { Spotify, extractColors } from './input/spotify';
+import { loadSettings, saveSettings, type Settings } from './settings';
+import { UI } from './ui/ui';
+
+const SCENE_FADE = 2.4; // seconds
+const PALETTE_FADE = 2.0;
+const AUTO_SCENE_EVERY = 55;
+const QUALITY_SCALE = { low: 0.4, medium: 0.65, high: 1.0 } as const;
+
+class App {
+  private canvas = document.getElementById('stage') as HTMLCanvasElement;
+  private renderer: Renderer;
+  private controls = new Controls();
+  private audio = new AudioEngine();
+  private spotify = new Spotify();
+  private camera: CameraController;
+  private settings: Settings = loadSettings();
+  private ui: UI;
+
+  private scene = 0;
+  private prevScene = 0;
+  private sceneMix = 1;
+  private lastSceneChange = 0;
+
+  private palettes: Palette[] = [...PALETTES];
+  private paletteIndex = 0;
+  private palFrom: Palette = PALETTES[0];
+  private palMix = 1;
+  private albumPalette: Palette | null = null;
+
+  private time = 0; // visual clock (speed-scaled)
+  private clock = 0; // wall clock seconds
+  private last = performance.now();
+  private frameMs = 16.7;
+  private qualityTimer = 0;
+  private fastFor = 0;
+  private lastInteraction = 0;
+  private hype = 0;
+  private slowLevel = 0;
+  private dragging: { x: number; y: number } | null = null;
+
+  constructor() {
+    this.renderer = new Renderer(this.canvas);
+    this.renderer.resize();
+    this.camera = new CameraController(this.controls, {
+      nextScene: () => this.selectScene((this.scene + 1) % SCENES.length, 'gesture'),
+      nextPalette: () => this.nextPalette('gesture'),
+      hype: () => {
+        this.hype = 1;
+        this.ui.toast('Hype!', false, 900);
+      },
+    });
+    this.camera.options = { hands: this.settings.hands, face: this.settings.face, body: this.settings.body };
+    this.audio.sensitivity = this.settings.reactivity;
+    this.audio.onEnded = () => {
+      this.ui.setAudio(null);
+      this.ui.toast('Audio sharing stopped.');
+    };
+
+    this.ui = new UI(
+      document.getElementById('app')!,
+      SCENES.map((s) => s.name),
+      this.settings,
+      {
+        selectScene: (i) => this.selectScene(i, 'ui'),
+        nextPalette: () => this.nextPalette('ui'),
+        audio: (kind, file) => void this.setAudio(kind, file),
+        toggleCamera: () => void this.toggleCamera(),
+        toggleAuto: () => this.toggleAuto(),
+        settingsChanged: (s) => this.applySettings(s),
+        spotifyConnect: (id) => void this.spotifyConnect(id),
+        spotifyLogout: () => {
+          this.spotify.logout();
+          this.ui.setSpotifyConnected(false);
+          this.dropAlbumPalette();
+        },
+        spotifyPlayPause: () => this.spotifyCall(() => this.spotify.togglePlay()),
+        spotifyNext: () => this.spotifyCall(() => this.spotify.next()),
+        spotifyPrev: () => this.spotifyCall(() => this.spotify.previous()),
+        fullscreen: () => this.toggleFullscreen(),
+      },
+      { clientId: this.spotify.clientId, redirectUri: this.spotify.redirectUri, loggedIn: this.spotify.loggedIn },
+    );
+
+    const params = new URLSearchParams(location.search);
+    const startScene = Number(params.get('scene'));
+    if (startScene >= 1 && startScene <= SCENES.length) this.scene = this.prevScene = startScene - 1;
+    this.ui.setScene(this.scene, SCENES[this.scene].name, this.palettes[this.paletteIndex].name);
+    this.ui.setAuto(this.settings.autoScenes);
+    this.ui.setCamera(false, this.settings.showCamera);
+
+    this.bindInput();
+    this.applySettings(this.settings);
+    this.initSpotify();
+
+    if (!params.has('skipintro')) {
+      this.ui.showWelcome((choice, cam) => {
+        if (choice !== 'none') void this.setAudio(choice);
+        if (cam) void this.toggleCamera();
+      });
+    }
+
+    // Compile the remaining scenes after the first frame so startup stays snappy.
+    requestAnimationFrame(() => setTimeout(() => this.renderer.warmAll(), 50));
+    requestAnimationFrame(this.loop);
+    (window as unknown as { fractal: App }).fractal = this;
+  }
+
+  // ---------------------------------------------------------------- actions
+
+  selectScene(i: number, why: 'ui' | 'gesture' | 'auto' | 'key') {
+    if (i === this.scene && this.sceneMix >= 1) return;
+    this.prevScene = this.scene;
+    this.scene = i;
+    this.sceneMix = 0;
+    this.lastSceneChange = this.clock;
+    // Each scene frames itself, so start from a clean view.
+    this.controls.target.zoom = 1;
+    this.controls.target.panX = 0;
+    this.controls.target.panY = 0;
+    this.ui.setScene(i, SCENES[i].name, this.palettes[this.paletteIndex].name);
+    if (why === 'gesture') this.ui.toast(SCENES[i].name, false, 1200);
+  }
+
+  nextPalette(why: 'ui' | 'gesture' | 'key' | 'auto') {
+    this.setPalette((this.paletteIndex + 1) % this.palettes.length);
+    if (why === 'gesture') this.ui.toast(this.palettes[this.paletteIndex].name, false, 1200);
+  }
+
+  private setPalette(i: number) {
+    this.palFrom = this.currentPalette();
+    this.paletteIndex = i;
+    this.palMix = 0;
+    this.ui.setSceneSub(this.palettes[i].name);
+  }
+
+  private currentPalette(): Palette {
+    const to = this.palettes[this.paletteIndex];
+    return this.palMix >= 1 ? to : lerpPalette(this.palFrom, to, smooth(this.palMix));
+  }
+
+  private async setAudio(kind: AudioSourceKind | 'off', file?: File) {
+    try {
+      if (kind === 'off') this.audio.disconnect();
+      else if (kind === 'tab') {
+        if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('This browser cannot share tab audio. Try Chrome or Edge, or use the mic.');
+        await this.audio.useTab();
+        this.ui.toast('Listening to the shared tab.');
+      } else if (kind === 'mic') {
+        await this.audio.useMic();
+        this.ui.toast('Listening through the microphone.');
+      } else if (kind === 'file' && file) {
+        await this.audio.useFile(file);
+        this.ui.toast(`Playing ${file.name}`);
+      }
+    } catch (e) {
+      const err = e as Error;
+      if (err.name !== 'NotAllowedError' && err.name !== 'AbortError') this.ui.toast(err.message, true, 6000);
+      else this.ui.toast('Audio permission was not given.', true);
+    }
+    this.ui.setAudio(this.audio.kind);
+  }
+
+  private async toggleCamera() {
+    if (this.camera.running) {
+      this.camera.stop();
+      this.ui.setCamera(false, this.settings.showCamera);
+      return;
+    }
+    this.ui.setCamera(true, this.settings.showCamera);
+    try {
+      await this.camera.start((msg) => this.ui.setCameraStatus(msg));
+      this.ui.toast('Camera on. Press ? to see the gestures.');
+    } catch (e) {
+      this.camera.stop();
+      this.ui.setCamera(false, this.settings.showCamera);
+      const err = e as Error;
+      this.ui.toast(err.name === 'NotAllowedError' ? 'Camera permission was not given.' : `Camera failed: ${err.message}`, true, 6000);
+    }
+  }
+
+  private toggleAuto() {
+    this.settings.autoScenes = !this.settings.autoScenes;
+    this.ui.setAuto(this.settings.autoScenes);
+    saveSettings(this.settings);
+    this.ui.toast(this.settings.autoScenes ? 'Auto scene changes on' : 'Auto scene changes off', false, 1500);
+  }
+
+  private applySettings(s: Settings) {
+    this.settings = s;
+    this.audio.sensitivity = s.reactivity;
+    this.camera.options = { hands: s.hands, face: s.face, body: s.body };
+    this.ui.setCamera(this.camera.running, s.showCamera);
+    if (s.quality !== 'auto') {
+      this.renderer.scale = QUALITY_SCALE[s.quality];
+      this.renderer.resize();
+    }
+    if (!s.artPalette) this.dropAlbumPalette();
+    else if (this.spotify.nowPlaying?.artUrl) void this.useAlbumArt(this.spotify.nowPlaying.artUrl);
+    saveSettings(s);
+  }
+
+  private toggleFullscreen() {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void document.documentElement.requestFullscreen().catch(() => undefined);
+  }
+
+  // ---------------------------------------------------------------- spotify
+
+  private async initSpotify() {
+    try {
+      if (await this.spotify.handleRedirect()) this.ui.toast('Connected to Spotify.');
+    } catch (e) {
+      this.ui.toast((e as Error).message, true, 6000);
+    }
+    this.spotify.onChange = (np) => {
+      this.ui.setNowPlaying(np);
+      if (np?.artUrl && this.settings.artPalette) void this.useAlbumArt(np.artUrl);
+    };
+    if (this.spotify.loggedIn) {
+      this.ui.setSpotifyConnected(true);
+      this.spotify.startPolling();
+    }
+  }
+
+  private async spotifyConnect(clientId: string) {
+    if (!clientId) {
+      this.ui.toast('Paste your Spotify Client ID first.', true);
+      return;
+    }
+    this.spotify.clientId = clientId;
+    try {
+      await this.spotify.login();
+    } catch (e) {
+      this.ui.toast((e as Error).message, true);
+    }
+  }
+
+  private spotifyCall(fn: () => Promise<void>) {
+    fn().catch((e: Error) => this.ui.toast(`Spotify: ${e.message}`, true));
+  }
+
+  private async useAlbumArt(url: string) {
+    try {
+      const cols = await extractColors(url);
+      const [dark, , bright] = cols;
+      const mid = cols[1];
+      // Fit a cosine palette that sweeps dark → bright with the middle colour's hue bias.
+      const a = [0, 1, 2].map((i) => (dark[i] + bright[i] + mid[i]) / 3) as [number, number, number];
+      const b = [0, 1, 2].map((i) => Math.max(0.18, (bright[i] - dark[i]) / 2 + 0.1)) as [number, number, number];
+      const d = [0, 1, 2].map((i) => 0.5 + (mid[i] - a[i]) * 0.4) as [number, number, number];
+      const pal: Palette = { name: 'Album art', a, b, c: [1, 1, 1], d };
+      if (this.albumPalette) this.palettes[this.palettes.length - 1] = pal;
+      else this.palettes.push(pal);
+      this.albumPalette = pal;
+      this.setPalette(this.palettes.length - 1);
+    } catch (e) {
+      console.warn('[fractal] album colours failed', e);
+    }
+  }
+
+  private dropAlbumPalette() {
+    if (!this.albumPalette) return;
+    const wasActive = this.paletteIndex === this.palettes.length - 1;
+    this.palettes.pop();
+    this.albumPalette = null;
+    if (wasActive) this.setPalette(0);
+  }
+
+  // ---------------------------------------------------------------- input
+
+  private bindInput() {
+    window.addEventListener('resize', () => this.renderer.resize());
+    const c = this.canvas;
+    c.addEventListener('pointerdown', (e) => {
+      this.dragging = { x: e.clientX, y: e.clientY };
+      c.setPointerCapture(e.pointerId);
+      this.touch();
+    });
+    c.addEventListener('pointermove', (e) => {
+      if (!this.dragging) return;
+      const dx = (e.clientX - this.dragging.x) / c.clientHeight;
+      const dy = (e.clientY - this.dragging.y) / c.clientHeight;
+      this.controls.panBy(-dx, dy);
+      this.dragging = { x: e.clientX, y: e.clientY };
+      this.touch();
+    });
+    const end = () => (this.dragging = null);
+    c.addEventListener('pointerup', end);
+    c.addEventListener('pointercancel', end);
+    c.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        this.controls.zoomBy(Math.exp(-e.deltaY * 0.0015));
+        this.touch();
+      },
+      { passive: false },
+    );
+    c.addEventListener('dblclick', () => this.toggleFullscreen());
+
+    window.addEventListener('keydown', (e) => {
+      if ((e.target as HTMLElement).tagName === 'INPUT') return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const k = e.key;
+      const ctl = this.controls;
+      if (k >= '1' && k <= String(SCENES.length)) this.selectScene(Number(k) - 1, 'key');
+      else if (k === 'ArrowRight' || k === ' ') this.selectScene((this.scene + 1) % SCENES.length, 'key');
+      else if (k === 'ArrowLeft') this.selectScene((this.scene + SCENES.length - 1) % SCENES.length, 'key');
+      else if (k === 'ArrowUp') ctl.zoomBy(1.25);
+      else if (k === 'ArrowDown') ctl.zoomBy(0.8);
+      else if (k === 'q' || k === 'Q') ctl.target.rot += 0.2;
+      else if (k === 'e' || k === 'E') ctl.target.rot -= 0.2;
+      else if (k === '[') ctl.target.morph = clamp(ctl.target.morph - 0.05, 0, 1);
+      else if (k === ']') ctl.target.morph = clamp(ctl.target.morph + 0.05, 0, 1);
+      else if (k === 'p' || k === 'P') this.nextPalette('key');
+      else if (k === 'c' || k === 'C') void this.toggleCamera();
+      else if (k === 'a' || k === 'A') this.toggleAuto();
+      else if (k === 'f' || k === 'F') this.toggleFullscreen();
+      else if (k === 'h' || k === 'H') this.ui.toggleHidden();
+      else if (k === 'r' || k === 'R') ctl.reset();
+      else if (k === 't' || k === 'T') this.audio.tap(this.clock);
+      else if (k === '?' || k === 'i' || k === 'I') this.ui.toggleHelp();
+      else if (k === 'Escape') this.ui.closeAllModals();
+      else return;
+      e.preventDefault();
+      this.touch();
+    });
+  }
+
+  private touch() {
+    this.lastInteraction = this.clock;
+  }
+
+  // ---------------------------------------------------------------- frame
+
+  private loop = (nowMs: number) => {
+    const dt = Math.min(0.1, Math.max(0.001, (nowMs - this.last) / 1000));
+    this.last = nowMs;
+    this.clock += dt;
+    this.frameMs += (dt * 1000 - this.frameMs) * 0.08;
+
+    const a = this.audio.update(dt, this.clock);
+    this.camera.update(dt, this.clock);
+    if (this.camera.running) {
+      this.camera.drawOverlay(this.ui.camCanvas);
+      this.ui.setCameraStatus(this.camera.status || (this.camera.lastHands.length ? '' : 'Show your hands'));
+      if (this.camera.lastHands.length) this.touch();
+    }
+    this.ui.setMeter(a.level);
+
+    const ctl = this.controls;
+    this.hype = Math.max(0, this.hype - dt * 0.8);
+
+    // Idle autopilot: gentle drift of shape and angle when nobody is steering.
+    const idle = this.clock - this.lastInteraction > 8;
+    if (idle) {
+      ctl.target.morph = 0.5 + 0.42 * Math.sin(this.clock * 0.023 + 1.3);
+      ctl.target.rot += dt * 0.01;
+    }
+
+    const energy = clamp(Math.max(a.level * 0.75 + a.bass * 0.35, ctl.motionEnergy) + this.hype * 0.5, 0, 1.4);
+    this.time += dt * this.settings.speed * (0.7 + 0.9 * energy);
+    ctl.step(dt);
+
+    // Scene changes: timed, or on a drop (sudden loudness after a quieter stretch).
+    this.slowLevel += (a.level - this.slowLevel) * (1 - Math.exp(-dt / 6));
+    const sinceChange = this.clock - this.lastSceneChange;
+    if (this.settings.autoScenes && this.sceneMix >= 1) {
+      const drop = a.active && a.bass > 0.85 && this.slowLevel < 0.4 && sinceChange > 20;
+      if (sinceChange > AUTO_SCENE_EVERY || drop) {
+        this.selectScene((this.scene + 1) % SCENES.length, 'auto');
+        if (Math.random() < 0.35) this.nextPalette('auto');
+      }
+    }
+    this.sceneMix = Math.min(1, this.sceneMix + dt / SCENE_FADE);
+    this.palMix = Math.min(1, this.palMix + dt / PALETTE_FADE);
+
+    this.autoQuality(dt);
+
+    const v = ctl.value;
+    const pal = this.currentPalette();
+    const beat = Math.min(1, a.beat + this.hype * 0.6);
+    this.renderer.render({
+      sceneA: this.prevScene,
+      sceneB: this.scene,
+      mix: smooth(this.sceneMix),
+      // Per-frame trail decay, normalised to 60 fps so trails look the same at any frame rate.
+      feedback: Math.pow(this.settings.trails, dt * 60),
+      bloom: this.settings.bloom,
+      exposure: 1.0,
+      uniforms: {
+        uTime: this.time,
+        uZoom: v.zoom,
+        uPan: [v.panX, v.panY],
+        uRot: v.rot,
+        uTilt: [v.tiltX, v.tiltY],
+        uMorph: v.morph,
+        uIntensity: clamp(v.intensity + this.camera.jaw * 0.7 + this.hype * 0.5, 0, 1.5),
+        uHue: v.hue,
+        uEnergy: energy,
+        uBass: a.bass,
+        uMid: a.mid,
+        uHigh: a.high,
+        uLevel: a.level,
+        uBeat: beat,
+        uPalA: pal.a,
+        uPalB: pal.b,
+        uPalC: pal.c,
+        uPalD: pal.d,
+      },
+    });
+    requestAnimationFrame(this.loop);
+  };
+
+  /** Lower the internal resolution when frames are slow; raise it when there's headroom. */
+  private autoQuality(dt: number) {
+    if (this.settings.quality !== 'auto') return;
+    this.qualityTimer += dt;
+    if (this.frameMs < 18) this.fastFor += dt;
+    else this.fastFor = 0;
+    if (this.qualityTimer < 0.5) return;
+    this.qualityTimer = 0;
+    const r = this.renderer;
+    let next = r.scale;
+    if (this.frameMs > 24) next = Math.max(0.28, r.scale * 0.88);
+    else if (this.fastFor > 2.5 && r.scale < 1) {
+      next = Math.min(1, r.scale * 1.08);
+      this.fastFor = 0;
+    }
+    if (Math.abs(next - r.scale) > 0.01) {
+      r.scale = next;
+      r.resize();
+    }
+  }
+}
+
+function smooth(t: number) {
+  return t * t * (3 - 2 * t);
+}
+
+function boot() {
+  try {
+    const app = new App();
+    void app;
+  } catch (e) {
+    const el = document.getElementById('app')!;
+    el.innerHTML = `<div class="loading" style="text-transform:none;letter-spacing:0">${(e as Error).message}</div>`;
+    console.error(e);
+  }
+}
+
+boot();
