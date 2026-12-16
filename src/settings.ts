@@ -1,4 +1,5 @@
 // User settings, persisted in localStorage.
+import { IS_PHONE } from './device';
 
 export interface Settings {
   speed: number;
@@ -26,7 +27,8 @@ export const DEFAULT_SETTINGS: Settings = {
   quality: 'auto',
   hands: true,
   face: true,
-  body: true,
+  // Pose tracking is the heaviest model; phones skip it unless turned on.
+  body: !IS_PHONE,
   showCamera: true,
 };
 

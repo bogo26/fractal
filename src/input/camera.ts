@@ -93,6 +93,8 @@ export class CameraController {
   lastPose: NormalizedLandmark[] | null = null;
   status = '';
   jaw = 0;
+  /** Per-hand gesture names from the last frame (for the debug view). */
+  lastGestures: string[] = [];
 
   constructor(private controls: Controls, private events: CameraEvents) {
     this.video = document.createElement('video');
@@ -168,7 +170,9 @@ export class CameraController {
     if (this.options.hands && this.hands) {
       const r = this.hands.detectForVideo(this.video, ts);
       this.lastHands = r.landmarks;
-      this.applyHands(r.landmarks.map(readHand), now);
+      const hands = r.landmarks.map(readHand);
+      this.lastGestures = hands.map((h) => h.gesture);
+      this.applyHands(hands, now);
     } else {
       this.lastHands = [];
     }

@@ -38,8 +38,14 @@ mat2 rot2(float a) {
   return mat2(c, -s, s, c);
 }
 
+// Pixels per unit of screenUV(): the shorter side spans 1 unit, so portrait
+// phones see the whole subject instead of a cropped middle.
+float unitPx() {
+  return min(uRes.x, uRes.y);
+}
+
 vec2 screenUV() {
-  return (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;
+  return (gl_FragCoord.xy - 0.5 * uRes) / unitPx();
 }
 
 // Cheap hash for dithering / sparkle.

@@ -58,6 +58,7 @@ export class UI {
     private settings: Settings,
     private handlers: UIHandlers,
     spotifyInfo: { clientId: string; redirectUri: string; loggedIn: boolean },
+    private device: { canShareTab: boolean; phone: boolean },
   ) {
     this.root = container;
     this.hud = h('div', 'hud');
@@ -97,9 +98,10 @@ export class UI {
     // Bottom dock.
     const dock = h('div', 'dock glass');
     sceneNames.forEach((name, i) => {
-      const b = h('button', 'btn', `<span class="kbd">${i + 1}</span><span class="label">${name}</span>`);
+      const b = h('button', 'btn scene-chip', `<span class="num">${i + 1}</span><span class="label">${name}</span>`);
       b.title = `${name} (${i + 1})`;
-      b.onclick = () => handlers.selectScene(i);
+      // On phones only the current scene shows; tapping it moves to the next one.
+      b.onclick = () => handlers.selectScene(this.device.phone && b.classList.contains('active') ? (i + 1) % sceneNames.length : i);
       this.sceneBtns.push(b);
       dock.append(b);
     });
@@ -139,6 +141,7 @@ export class UI {
     const meter = h('div', 'meter');
     this.meterBar = h('i');
     meter.append(this.meterBar);
+    if (!device.canShareTab) this.audioBtns.tab.style.display = 'none';
     dock.append(this.audioBtns.tab, this.audioBtns.mic, this.audioBtns.file, meter, fileInput, h('div', 'sep'));
 
     this.camBtn = h('button', 'btn', `${icons.camera}<span class="label">Camera</span>`);
@@ -158,6 +161,8 @@ export class UI {
     const fs = h('button', 'btn icon', icons.fullscreen);
     fs.title = 'Fullscreen (F)';
     fs.onclick = () => handlers.fullscreen();
+    // iPhone Safari has no fullscreen API for pages.
+    if (!document.fullscreenEnabled) fs.style.display = 'none';
     dock.append(gear, help, fs);
     this.hud.append(dock);
 
@@ -296,6 +301,12 @@ export class UI {
         <span class="g">Move / dance</span><span>Adds energy and speed</span>
         <span class="g">Both hands up</span><span>Hype burst</span>
       </div>
+      <h4>Touch</h4>
+      <div class="help-grid">
+        <span class="g">Drag</span><span>Pan</span>
+        <span class="g">Pinch / twist</span><span>Zoom and rotate</span>
+        <span class="g">Double tap</span><span>Fullscreen (where the browser allows it)</span>
+      </div>
       <h4>Keyboard & mouse</h4>
       <div class="help-grid">
         <span><kbd>1</kbd>–<kbd>4</kbd> <kbd>←</kbd><kbd>→</kbd></span><span>Pick / cycle fractals</span>
@@ -308,9 +319,10 @@ export class UI {
         <span><kbd>C</kbd></span><span>Camera on/off</span>
         <span><kbd>R</kbd></span><span>Reset view</span>
         <span><kbd>H</kbd></span><span>Hide the interface</span>
+        <span><kbd>D</kbd> <kbd>\`</kbd></span><span>Debug mode (also <code>?debug</code> in the URL)</span>
         <span><kbd>F</kbd></span><span>Fullscreen</span>
       </div>
-      <p>Tab audio works in Chrome and Edge: pick the tab that is playing and leave <b>Share tab audio</b> on. Camera tracking runs on your device; no video leaves the browser.</p>`,
+      <p>Tab audio works in Chrome and Edge on a computer: pick the tab that is playing and leave <b>Share tab audio</b> on. Phones can't share tab audio, so use the mic (play music out loud) or a file. Camera tracking runs on your device; no video leaves the browser.</p>`,
     );
     return wrap;
   }
@@ -357,9 +369,16 @@ export class UI {
     );
     const row = h('div', 'cta-row');
     const tab = h('button', 'cta primary', '<strong>Listen to a tab</strong><span>Spotify, YouTube, SoundCloud… (Chrome / Edge)</span>');
-    const mic = h('button', 'cta', '<strong>Use the microphone</strong><span>Music in the room</span>');
+    const mic = h(
+      'button',
+      'cta' + (this.device.canShareTab ? '' : ' primary'),
+      this.device.canShareTab
+        ? '<strong>Use the microphone</strong><span>Music in the room</span>'
+        : '<strong>Use the microphone</strong><span>Play music out loud, or from another device</span>',
+    );
     const none = h('button', 'cta', '<strong>Just look</strong><span>Pick a source later</span>');
-    row.append(tab, mic, none);
+    if (this.device.canShareTab) row.append(tab);
+    row.append(mic, none);
     const camToggle = h('label', 'toggle', '<span>Control with my camera</span>');
     const camInp = h('input');
     camInp.type = 'checkbox';

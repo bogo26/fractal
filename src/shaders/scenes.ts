@@ -1,4 +1,5 @@
 import { COMMON } from './common';
+import { SCENES_2 } from './scenes2';
 
 export interface SceneDef {
   id: string;
@@ -190,7 +191,7 @@ void main() {
   vec2 p = vec2(a, lr) * (2.2 / uZoom) + uPan;
   // Fold-rotate-scale IFS: crisp, neon-like geometry. Each level draws fainter lines.
   // Analytic pixel size in pattern space (stable across the ring seams).
-  float px = 2.2 / (uZoom * uRes.y * r);
+  float px = 2.2 / (uZoom * unitPx() * r);
   float scale = 1.0;
   float lines = 0.0;
   float halo = 0.0;
@@ -294,9 +295,11 @@ void main() {
 }
 `;
 
-export const SCENES: SceneDef[] = [
+const BASE: SceneDef[] = [
   { id: 'julia', name: 'Julia Bloom', cost: 1, frag: julia },
   { id: 'bulb', name: 'Mandelbulb', cost: 4, frag: mandelbulb },
   { id: 'kaleido', name: 'Kaleido Tunnel', cost: 1, frag: kaleido },
   { id: 'apollonian', name: 'Apollonian Cathedral', cost: 3, frag: apollonian },
 ];
+
+export const SCENES: SceneDef[] = [...BASE, ...SCENES_2];

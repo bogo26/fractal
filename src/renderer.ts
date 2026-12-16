@@ -142,6 +142,10 @@ export class Renderer {
     this.feedback = [this.makeTarget(sw, sh, true), this.makeTarget(sw, sh, true)];
   }
 
+  get isHDR() {
+    return this.hdr;
+  }
+
   get sceneSize() {
     return { w: this.w, h: this.h };
   }

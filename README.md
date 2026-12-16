@@ -2,11 +2,13 @@
 
 Endless fractals in the browser that dance to your music and follow your hands, face and body through the camera.
 
-- **4 GPU fractal scenes**: Julia Bloom, Mandelbulb (3D), Kaleido Tunnel, Apollonian Cathedral, with smooth crossfades, trails, bloom and 7 colour palettes.
+- **8 GPU fractal scenes**: Julia Bloom, Mandelbulb (3D), Kaleido Tunnel, Apollonian Cathedral, Neon Forest (a recursive tree over a lake), Burning Armada (the Burning Ship fractal on fire), Hyperbolic Escher (a {7,3} Poincaré-disk tiling gliding through hyperbolic space) and Mandelbox (3D), with smooth crossfades, trails, bloom and 7 colour palettes.
 - **Music reactive**: listens to another browser tab (e.g. the Spotify web player), the microphone, or an audio file. Bass, mids, highs and beats drive zoom, shape, colour and glow; tempo is estimated live.
 - **Camera control**: MediaPipe hand, face and pose tracking, entirely on your device.
 - **Spotify extras** (optional): now playing, play / skip, and a palette taken from the album art.
-- Auto quality, auto scene changes (timed and on drops), keyboard and mouse controls.
+- Auto quality, auto scene changes (timed and on drops), keyboard, mouse and touch controls.
+- **Phones**: touch drag / pinch / twist, mic or file audio (mobile browsers can't share tab audio), lighter tracking by default, portrait-friendly framing.
+- **Debug mode**: press `D` (or `` ` ``), or open with `?debug`. Shows FPS, render scale and buffers, audio bands / beat / BPM / spectrum, tracking state and gestures, live control values, plus sliders, freeze-time, fire beat/hype and "copy state".
 
 ## Run it
 
@@ -36,7 +38,9 @@ Open the printed URL in **Chrome or Edge** (tab-audio capture is Chromium-only).
 | Move / dance | Adds energy and speed |
 | Both hands above head | Hype burst |
 
-Keyboard: `1`–`4` / `←` `→` scenes, `P` palette, drag / wheel / `↑` `↓` pan and zoom, `Q` `E` rotate, `[` `]` morph, `T` tap a beat, `A` auto scenes, `C` camera, `R` reset, `H` hide UI, `F` fullscreen, `?` help.
+Keyboard: `1`–`8` / `←` `→` scenes, `P` palette, drag / wheel / `↑` `↓` pan and zoom, `Q` `E` rotate, `[` `]` morph, `T` tap a beat, `A` auto scenes, `C` camera, `R` reset, `H` hide UI, `F` fullscreen, `D` debug, `?` help.
+
+Touch: drag to pan, pinch to zoom, twist to rotate, tap the scene number to go to the next scene.
 
 ## Spotify (optional)
 
@@ -48,11 +52,12 @@ Spotify no longer gives new apps access to track audio analysis, and its players
 
 ## Code map
 
-- `src/shaders/scenes.ts`: the fractal fragment shaders (shared uniforms in `common.ts`)
+- `src/shaders/scenes.ts`, `scenes2.ts`: the fractal fragment shaders (shared uniforms in `common.ts`)
 - `src/shaders/post.ts`: crossfade, trails, bloom, colour grade
 - `src/renderer.ts`: WebGL2 pipeline with dynamic resolution
 - `src/input/audio.ts`: band analysis, onset detection, BPM
 - `src/input/camera.ts`: MediaPipe tracking and gesture mapping
 - `src/input/spotify.ts`: PKCE sign-in, now playing, album colours
 - `src/main.ts`: app loop, autopilot, keyboard/mouse
-- `src/ui/`: interface
+- `src/ui/`: interface (`debug.ts` is the debug overlay)
+- `src/device.ts`: phone / tab-audio detection

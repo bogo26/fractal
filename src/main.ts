@@ -8,6 +8,8 @@ import { CameraController } from './input/camera';
 import { Spotify, extractColors } from './input/spotify';
 import { loadSettings, saveSettings, type Settings } from './settings';
 import { UI } from './ui/ui';
+import { DebugPanel } from './ui/debug';
+import { IS_PHONE, CAN_SHARE_TAB } from './device';
 
 const SCENE_FADE = 2.4; // seconds
 const PALETTE_FADE = 2.0;
@@ -23,6 +25,9 @@ class App {
   private camera: CameraController;
   private settings: Settings = loadSettings();
   private ui: UI;
+  private debug: DebugPanel;
+  private pointers = new Map<number, { x: number; y: number }>();
+  private pinch: { d: number; a: number } | null = null;
 
   private scene = 0;
   private prevScene = 0;
@@ -44,10 +49,10 @@ class App {
   private lastInteraction = 0;
   private hype = 0;
   private slowLevel = 0;
-  private dragging: { x: number; y: number } | null = null;
 
   constructor() {
     this.renderer = new Renderer(this.canvas);
+    if (IS_PHONE) this.renderer.scale = 0.45;
     this.renderer.resize();
     this.camera = new CameraController(this.controls, {
       nextScene: () => this.selectScene((this.scene + 1) % SCENES.length, 'gesture'),
@@ -87,9 +92,30 @@ class App {
         fullscreen: () => this.toggleFullscreen(),
       },
       { clientId: this.spotify.clientId, redirectUri: this.spotify.redirectUri, loggedIn: this.spotify.loggedIn },
+      { canShareTab: CAN_SHARE_TAB, phone: IS_PHONE },
     );
 
+    this.debug = new DebugPanel(this.controls, this.audio, this.camera, {
+      beat: () => this.audio.tap(this.clock),
+      hype: () => (this.hype = 1),
+      reset: () => this.controls.reset(),
+      nextScene: () => this.selectScene((this.scene + 1) % SCENES.length, 'ui'),
+      nextPalette: () => this.nextPalette('ui'),
+      setSpeed: (v) => {
+        this.settings.speed = v;
+        saveSettings(this.settings);
+      },
+      getSpeed: () => this.settings.speed,
+      snapshot: () => ({
+        scene: SCENES[this.scene].id,
+        palette: this.palettes[this.paletteIndex].name,
+        controls: this.controls.target,
+        speed: this.settings.speed,
+      }),
+    });
+
     const params = new URLSearchParams(location.search);
+    if (params.has('debug') || localStorage.getItem('fractal.debug') === '1') this.debug.toggle(true);
     const startScene = Number(params.get('scene'));
     if (startScene >= 1 && startScene <= SCENES.length) this.scene = this.prevScene = startScene - 1;
     this.ui.setScene(this.scene, SCENES[this.scene].name, this.palettes[this.paletteIndex].name);
@@ -150,7 +176,7 @@ class App {
     try {
       if (kind === 'off') this.audio.disconnect();
       else if (kind === 'tab') {
-        if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('This browser cannot share tab audio. Try Chrome or Edge, or use the mic.');
+        if (!CAN_SHARE_TAB) throw new Error('This browser cannot share tab audio. Use the mic or a file, or try Chrome / Edge on a computer.');
         await this.audio.useTab();
         this.ui.toast('Listening to the shared tab.');
       } else if (kind === 'mic') {
@@ -279,20 +305,40 @@ class App {
   private bindInput() {
     window.addEventListener('resize', () => this.renderer.resize());
     const c = this.canvas;
+    // One pointer drags; two pointers (touch) pinch to zoom and twist to rotate.
     c.addEventListener('pointerdown', (e) => {
-      this.dragging = { x: e.clientX, y: e.clientY };
+      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       c.setPointerCapture(e.pointerId);
+      this.pinch = null;
       this.touch();
     });
     c.addEventListener('pointermove', (e) => {
-      if (!this.dragging) return;
-      const dx = (e.clientX - this.dragging.x) / c.clientHeight;
-      const dy = (e.clientY - this.dragging.y) / c.clientHeight;
-      this.controls.panBy(-dx, dy);
-      this.dragging = { x: e.clientX, y: e.clientY };
+      const prev = this.pointers.get(e.pointerId);
+      if (!prev) return;
+      const cur = { x: e.clientX, y: e.clientY };
+      if (this.pointers.size === 1) {
+        this.controls.panBy(-(cur.x - prev.x) / c.clientHeight, (cur.y - prev.y) / c.clientHeight);
+      }
+      this.pointers.set(e.pointerId, cur);
+      if (this.pointers.size === 2) {
+        const [a, b] = [...this.pointers.values()];
+        const d = Math.hypot(b.x - a.x, b.y - a.y);
+        const ang = Math.atan2(b.y - a.y, b.x - a.x);
+        if (this.pinch) {
+          this.controls.zoomBy(d / Math.max(this.pinch.d, 1));
+          let da = ang - this.pinch.a;
+          if (da > Math.PI) da -= 2 * Math.PI;
+          if (da < -Math.PI) da += 2 * Math.PI;
+          this.controls.target.rot -= da;
+        }
+        this.pinch = { d, a: ang };
+      }
       this.touch();
     });
-    const end = () => (this.dragging = null);
+    const end = (e: PointerEvent) => {
+      this.pointers.delete(e.pointerId);
+      this.pinch = null;
+    };
     c.addEventListener('pointerup', end);
     c.addEventListener('pointercancel', end);
     c.addEventListener(
@@ -329,6 +375,7 @@ class App {
       else if (k === 't' || k === 'T') this.audio.tap(this.clock);
       else if (k === '?' || k === 'i' || k === 'I') this.ui.toggleHelp();
       else if (k === 'Escape') this.ui.closeAllModals();
+      else if (k === '`' || k === 'd' || k === 'D') this.toggleDebug();
       else return;
       e.preventDefault();
       this.touch();
@@ -360,14 +407,14 @@ class App {
     this.hype = Math.max(0, this.hype - dt * 0.8);
 
     // Idle autopilot: gentle drift of shape and angle when nobody is steering.
-    const idle = this.clock - this.lastInteraction > 8;
+    const idle = this.clock - this.lastInteraction > 8 && !this.debug.noAutopilot;
     if (idle) {
       ctl.target.morph = 0.5 + 0.42 * Math.sin(this.clock * 0.023 + 1.3);
       ctl.target.rot += dt * 0.01;
     }
 
     const energy = clamp(Math.max(a.level * 0.75 + a.bass * 0.35, ctl.motionEnergy) + this.hype * 0.5, 0, 1.4);
-    this.time += dt * this.settings.speed * (0.7 + 0.9 * energy);
+    if (!this.debug.freezeTime) this.time += dt * this.settings.speed * (0.7 + 0.9 * energy);
     ctl.step(dt);
 
     // Scene changes: timed, or on a drop (sudden loudness after a quieter stretch).
@@ -417,8 +464,39 @@ class App {
         uPalD: pal.d,
       },
     });
+    if (this.debug.enabled) {
+      const size = this.renderer.sceneSize;
+      this.debug.update(dt, {
+        fps: 1000 / this.frameMs,
+        frameMs: this.frameMs,
+        scale: this.renderer.scale,
+        sceneW: size.w,
+        sceneH: size.h,
+        canvasW: this.canvas.width,
+        canvasH: this.canvas.height,
+        hdr: this.renderer.isHDR,
+        sceneName: SCENES[this.scene].name,
+        sceneMix: this.sceneMix,
+        paletteName: this.palettes[this.paletteIndex].name,
+        time: this.time,
+        energy,
+        audio: a,
+        sinceSceneChange: sinceChange,
+        autoScenes: this.settings.autoScenes,
+      });
+    }
     requestAnimationFrame(this.loop);
   };
+
+  private toggleDebug() {
+    this.debug.toggle();
+    try {
+      localStorage.setItem('fractal.debug', this.debug.enabled ? '1' : '0');
+    } catch {
+      /* storage unavailable */
+    }
+    this.ui.toast(this.debug.enabled ? 'Debug mode on (D to hide)' : 'Debug mode off', false, 1400);
+  }
 
   /** Lower the internal resolution when frames are slow; raise it when there's headroom. */
   private autoQuality(dt: number) {

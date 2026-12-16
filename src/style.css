@@ -22,6 +22,7 @@ html, body {
 }
 
 #stage {
+  touch-action: none;
   position: fixed;
   inset: 0;
   width: 100vw;
@@ -60,8 +61,8 @@ body.idle { cursor: none; }
 /* Top-left brand + now playing */
 .top-left {
   position: absolute;
-  top: 18px;
-  left: 18px;
+  top: calc(18px + env(safe-area-inset-top));
+  left: calc(18px + env(safe-area-inset-left));
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -108,8 +109,8 @@ body.idle { cursor: none; }
 /* Top-right scene title */
 .scene-title {
   position: absolute;
-  top: 22px;
-  right: 22px;
+  top: calc(22px + env(safe-area-inset-top));
+  right: calc(22px + env(safe-area-inset-right));
   text-align: right;
   pointer-events: none;
 }
@@ -119,7 +120,7 @@ body.idle { cursor: none; }
 /* Bottom dock */
 .dock {
   position: absolute;
-  bottom: 20px;
+  bottom: calc(20px + env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -150,6 +151,9 @@ body.idle { cursor: none; }
 .btn.icon { width: 36px; padding: 0; justify-content: center; }
 .btn svg { width: 17px; height: 17px; flex: none; }
 .btn .kbd { font-size: 10px; opacity: 0.5; }
+.scene-chip { min-width: 36px; justify-content: center; padding: 0 10px; font-variant-numeric: tabular-nums; }
+.scene-chip .label { display: none; }
+.scene-chip.active .label { display: inline; }
 
 .meter {
   width: 4px; height: 16px; border-radius: 2px;
@@ -343,7 +347,20 @@ input[type='range']::-moz-range-thumb {
 
 @media (max-width: 640px) {
   .scene-title .name { font-size: 16px; }
-  .btn .label { display: none; }
-  .panel { right: 8px; left: 8px; width: auto; }
-  .cam canvas { width: 160px; height: 120px; }
+  .btn .label, .scene-chip.active .label { display: none; }
+  .scene-chip:not(.active) { display: none; }
+  .btn { height: 40px; }
+  .btn.icon, .scene-chip { width: 40px; min-width: 40px; }
+  .dock { bottom: calc(10px + env(safe-area-inset-bottom)); gap: 2px; }
+  .dock .sep { display: none; }
+  .meter { display: none; }
+  .panel { right: 8px; left: 8px; width: auto; bottom: calc(74px + env(safe-area-inset-bottom)); }
+  .cam { left: 10px; bottom: calc(74px + env(safe-area-inset-bottom)); }
+  .cam canvas { width: 132px; height: 99px; }
+  .cam .status { font-size: 10px; max-width: 132px; }
+  .now-playing { max-width: calc(100vw - 36px); }
+  .modal { padding: 20px; }
+  .welcome h1 { font-size: 26px; }
+  .cta { flex-basis: 100%; }
+  .dbg { left: 8px !important; right: 8px; width: auto !important; top: calc(56px + env(safe-area-inset-top)) !important; max-height: 45vh !important; }
 }

@@ -33,6 +33,11 @@ export class AudioEngine {
   sensitivity = 1;
   onEnded: (() => void) | null = null;
 
+  /** Latest byte spectrum (for the debug view). */
+  get spectrum() {
+    return this.freq;
+  }
+
   get connected() {
     return this.kind !== null;
   }
