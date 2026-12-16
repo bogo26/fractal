@@ -1,5 +1,6 @@
 import './style.css';
-import { Renderer } from './renderer';
+import { Renderer, type Uniforms } from './renderer';
+import { DeepView, diveTargets, juliaBeta, type DeepTarget } from './deep';
 import { SCENES } from './shaders/scenes';
 import { PALETTES, Palette, lerpPalette } from './palettes';
 import { Controls, clamp } from './controls';
@@ -47,8 +48,18 @@ class App {
   private qualityTimer = 0;
   private fastFor = 0;
   private lastInteraction = 0;
+  private autopilot = false;
   private hype = 0;
   private slowLevel = 0;
+
+  // Deep zoom.
+  private deepViews = new Map<number, DeepView>();
+  private targets: DeepTarget[] | null = null;
+  private diveIndex = 0;
+  private diveState: 'off' | 'rewind' | 'dive' = 'off';
+  private juliaPhase = 0;
+  private juliaTarget: DeepTarget | null = null;
+  private juliaT = 0;
 
   constructor() {
     this.renderer = new Renderer(this.canvas);
@@ -60,6 +71,14 @@ class App {
       hype: () => {
         this.hype = 1;
         this.ui.toast('Hype!', false, 900);
+      },
+      autopilot: () => {
+        this.autopilot = true;
+        this.ui.toast('Autopilot on (move a hand to take over)', false, 1800);
+      },
+      navigate: () => {
+        this.autopilot = false;
+        this.lastInteraction = this.clock;
       },
     });
     this.camera.options = { hands: this.settings.hands, face: this.settings.face, body: this.settings.body };
@@ -118,6 +137,7 @@ class App {
     if (params.has('debug') || localStorage.getItem('fractal.debug') === '1') this.debug.toggle(true);
     const startScene = Number(params.get('scene'));
     if (startScene >= 1 && startScene <= SCENES.length) this.scene = this.prevScene = startScene - 1;
+    this.applySceneLimits();
     this.ui.setScene(this.scene, SCENES[this.scene].name, this.palettes[this.paletteIndex].name);
     this.ui.setAuto(this.settings.autoScenes);
     this.ui.setCamera(false, this.settings.showCamera);
@@ -151,8 +171,113 @@ class App {
     this.controls.target.zoom = 1;
     this.controls.target.panX = 0;
     this.controls.target.panY = 0;
+    this.applySceneLimits();
+    if (SCENES[i].deep) this.deepView(i).home();
+    this.diveState = 'off';
     this.ui.setScene(i, SCENES[i].name, this.palettes[this.paletteIndex].name);
     if (why === 'gesture') this.ui.toast(SCENES[i].name, false, 1200);
+  }
+
+  private applySceneLimits() {
+    const def = SCENES[this.scene];
+    this.controls.maxZoom = def.maxZoom;
+    this.controls.panScale = def.panScale ?? 2.6;
+    this.controls.target.zoom = Math.min(this.controls.target.zoom, def.maxZoom);
+  }
+
+  private deepView(i: number) {
+    let dv = this.deepViews.get(i);
+    if (!dv) {
+      const d = SCENES[i].deep!;
+      dv = new DeepView(d.julia, d.homeX, d.homeY);
+      this.deepViews.set(i, dv);
+    }
+    return dv;
+  }
+
+  /** Per-frame deep-zoom work: precision panning, Julia constant, auto-dive, reference orbits. */
+  private updateDeep(dt: number, idle: boolean, mid: number): Record<number, Uniforms> {
+    const ctl = this.controls;
+    const v = ctl.value;
+    const out: Record<number, Uniforms> = {};
+    for (const idx of new Set([this.prevScene, this.scene])) {
+      const def = SCENES[idx];
+      if (!def.deep) continue;
+      const dv = this.deepView(idx);
+      const scale = def.panScale ?? 2.6;
+      if (idx === this.scene) {
+        // Move the float pan into the high-precision centre and keep the floats near zero.
+        dv.pan(v.panX, v.panY);
+        ctl.target.panX -= v.panX;
+        ctl.target.panY -= v.panY;
+        v.panX = 0;
+        v.panY = 0;
+        dv.zoom = v.zoom;
+        if (dv.julia) {
+          // The Julia constant drifts at shallow zoom and freezes as you dive, so deep detail holds still.
+          const freeze = clamp(1 - Math.log10(Math.max(1, v.zoom)) / 3, 0, 1);
+          this.juliaPhase += dt * this.settings.speed * 0.05 * freeze;
+          const goal = this.juliaPhase + v.morph * 2.4;
+          this.juliaT += (goal - this.juliaT) * Math.min(1, dt * 3) * freeze;
+          const t = this.juliaT;
+          const wobble = 1 + freeze * (0.012 * Math.sin(this.time * 0.7) + 0.02 * mid);
+          dv.juliaX = (0.5 * Math.cos(t) - 0.25 * Math.cos(2 * t)) * wobble;
+          dv.juliaY = (0.5 * Math.sin(t) - 0.25 * Math.sin(2 * t)) * wobble;
+        }
+        this.autoDive(dt, idle, dv);
+        const aspect = Math.max(this.canvas.width, this.canvas.height) / Math.max(1, Math.min(this.canvas.width, this.canvas.height));
+        dv.update(v.zoom, (scale / v.zoom) * aspect, this.clock, false);
+      }
+      this.renderer.setRef(idx, dv.orbit, dv.version);
+      const [ox, oy] = dv.offset();
+      out[idx] = {
+        uRefLen: dv.orbit?.len ?? 1,
+        uMaxIter: DeepView.maxIterFor(dv.zoom),
+        uScale: scale / dv.zoom,
+        uOffset: [ox, oy],
+        uJulia: dv.julia ? 1 : 0,
+      };
+    }
+    return out;
+  }
+
+  /** When nobody is steering Deep Dive, glide into famous spots forever, rewinding between them. */
+  private autoDive(dt: number, idle: boolean, dv: DeepView) {
+    const ctl = this.controls;
+    if (!idle) {
+      this.diveState = 'off';
+      return;
+    }
+    this.targets ??= diveTargets();
+    if (this.diveState === 'off') {
+      this.diveState = ctl.value.zoom > 3 ? 'rewind' : 'dive';
+      this.diveIndex = (this.diveIndex + 1) % this.targets.length;
+      this.juliaTarget = null;
+    }
+    let tgt = this.targets[this.diveIndex];
+    if (dv.julia) {
+      // Julia: dive into the set's repelling fixed point for the current constant.
+      if (!this.juliaTarget || this.diveState === 'rewind' || ctl.value.zoom < 1000) {
+        const [x, y] = juliaBeta(dv.juliaX, dv.juliaY);
+        this.juliaTarget = { name: 'Julia spiral', x, y };
+      }
+      tgt = this.juliaTarget;
+    }
+    if (this.diveState === 'rewind') {
+      ctl.target.zoom = 1;
+      dv.glideTo(tgt.x, tgt.y, 1 - Math.exp(-dt * 1.5));
+      if (ctl.value.zoom < 1.5) this.diveState = 'dive';
+      return;
+    }
+    // Centre locks onto the target quickly while zoom grows steadily.
+    dv.glideTo(tgt.x, tgt.y, 1 - Math.exp(-dt * 2.5));
+    ctl.target.zoom = Math.min(ctl.maxZoom, ctl.target.zoom * Math.exp(dt * 0.5 * this.settings.speed));
+    ctl.target.rot += dt * 0.04;
+    if (ctl.value.zoom > ctl.maxZoom * 0.2) {
+      this.diveIndex = (this.diveIndex + 1) % this.targets.length;
+      this.diveState = 'rewind';
+      if (!dv.julia) this.ui.toast(`Next dive: ${this.targets[this.diveIndex].name}`, false, 2200);
+    }
   }
 
   nextPalette(why: 'ui' | 'gesture' | 'key' | 'auto') {
@@ -224,6 +349,7 @@ class App {
     this.audio.sensitivity = s.reactivity;
     this.audio.setSmoothing(s.audioSmoothing);
     this.camera.setSmoothing(s.cameraSmoothing);
+    this.camera.gestureSpeed = s.gestureSpeed;
     this.camera.options = { hands: s.hands, face: s.face, body: s.body };
     this.ui.setCamera(this.camera.running, s.showCamera);
     if (s.quality !== 'auto') {
@@ -330,7 +456,8 @@ class App {
       if (!prev) return;
       const cur = { x: e.clientX, y: e.clientY };
       if (this.pointers.size === 1) {
-        this.controls.panBy(-(cur.x - prev.x) / c.clientHeight, (cur.y - prev.y) / c.clientHeight);
+        const unit = Math.min(c.clientWidth, c.clientHeight);
+        this.controls.panBy(-(cur.x - prev.x) / unit, (cur.y - prev.y) / unit);
       }
       this.pointers.set(e.pointerId, cur);
       if (this.pointers.size === 2) {
@@ -338,7 +465,10 @@ class App {
         const d = Math.hypot(b.x - a.x, b.y - a.y);
         const ang = Math.atan2(b.y - a.y, b.x - a.x);
         if (this.pinch) {
-          this.controls.zoomBy(d / Math.max(this.pinch.d, 1));
+          const unit = Math.min(c.clientWidth, c.clientHeight);
+          const sx = ((a.x + b.x) / 2 - c.clientWidth / 2) / unit;
+          const sy = -((a.y + b.y) / 2 - c.clientHeight / 2) / unit;
+          this.controls.zoomAt(d / Math.max(this.pinch.d, 1), sx, sy);
           let da = ang - this.pinch.a;
           if (da > Math.PI) da -= 2 * Math.PI;
           if (da < -Math.PI) da += 2 * Math.PI;
@@ -358,7 +488,11 @@ class App {
       'wheel',
       (e) => {
         e.preventDefault();
-        this.controls.zoomBy(Math.exp(-e.deltaY * 0.0015));
+        // Zoom towards the cursor, so you can aim at a detail and wheel into it.
+        const unit = Math.min(c.clientWidth, c.clientHeight);
+        const sx = (e.clientX - c.clientWidth / 2) / unit;
+        const sy = -(e.clientY - c.clientHeight / 2) / unit;
+        this.controls.zoomAt(Math.exp(-e.deltaY * 0.0015), sx, sy);
         this.touch();
       },
       { passive: false },
@@ -396,6 +530,7 @@ class App {
   }
 
   private touch() {
+    this.autopilot = false;
     this.lastInteraction = this.clock;
   }
 
@@ -420,7 +555,8 @@ class App {
     this.hype = Math.max(0, this.hype - dt * 0.8);
 
     // Idle autopilot: gentle drift of shape and angle when nobody is steering.
-    const idle = this.clock - this.lastInteraction > 8 && !this.debug.noAutopilot;
+    const idleFor = SCENES[this.scene].deep && !SCENES[this.scene].deep!.julia ? 4 : 8;
+    const idle = (this.autopilot || this.clock - this.lastInteraction > idleFor) && !this.debug.noAutopilot;
     if (idle) {
       ctl.target.morph = 0.5 + 0.42 * Math.sin(this.clock * 0.023 + 1.3);
       ctl.target.rot += dt * 0.01;
@@ -429,6 +565,7 @@ class App {
     const energy = clamp(Math.max(a.level * 0.75 + a.bass * 0.35, ctl.motionEnergy) + this.hype * 0.5, 0, 1.4);
     if (!this.debug.freezeTime) this.time += dt * this.settings.speed * (0.7 + 0.9 * energy);
     ctl.step(dt);
+    const sceneUniforms = this.updateDeep(dt, idle, a.mid);
 
     // Scene changes: timed, or on a drop (sudden loudness after a quieter stretch).
     this.slowLevel += (a.level - this.slowLevel) * (1 - Math.exp(-dt / 6));
@@ -456,6 +593,7 @@ class App {
       feedback: Math.pow(this.settings.trails, dt * 60),
       bloom: this.settings.bloom,
       exposure: 1.0,
+      sceneUniforms,
       uniforms: {
         uTime: this.time,
         uZoom: v.zoom,

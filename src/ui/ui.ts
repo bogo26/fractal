@@ -208,7 +208,7 @@ export class UI {
     const s = this.settings;
     const p = this.panel;
     p.append(h('h3', '', 'Visuals'));
-    const slider = (key: 'speed' | 'reactivity' | 'trails' | 'bloom' | 'audioSmoothing' | 'cameraSmoothing', label: string, min: number, max: number, step: number, fmt: (v: number) => string) => {
+    const slider = (key: 'speed' | 'reactivity' | 'trails' | 'bloom' | 'audioSmoothing' | 'cameraSmoothing' | 'gestureSpeed', label: string, min: number, max: number, step: number, fmt: (v: number) => string) => {
       const row = h('div', 'row');
       const lab = h('label', '', `<span class="lname">${label}</span><span>${fmt(s[key])}</span>`);
       const reset = h('button', 'reset', icons.reset);
@@ -288,6 +288,7 @@ export class UI {
     toggle('artPalette', 'Colours from album art');
     p.append(h('h3', '', 'Camera tracking'));
     slider('cameraSmoothing', 'Camera smoothing', 0, 1, 0.01, smoothLabel);
+    slider('gestureSpeed', 'Gesture speed', 0.3, 2.5, 0.05, (v) => v.toFixed(2) + '×');
     toggle('hands', 'Hands & fingers');
     toggle('face', 'Face & head');
     toggle('body', 'Body movement');
@@ -342,11 +343,14 @@ export class UI {
       <p>Play music in another tab and press <b>Tab audio</b>, then turn on the <b>Camera</b> and move.</p>
       <h4>Hands</h4>
       <div class="help-grid">
-        <span class="g">Pinch + move</span><span>Drag the fractal around</span>
+        <span class="g">Point a finger</span><span>Fly that way (further from centre = faster)</span>
+        <span class="g">Open palm</span><span>Push toward the camera to zoom in, pull back to zoom out, twist to rotate</span>
+        <span class="g">Pinch + move</span><span>Grab and drag the fractal</span>
+        <span class="g">Three fingers</span><span>Left/right morphs the shape, up/down shifts colour</span>
         <span class="g">Two hands</span><span>Spread to zoom, tilt like a steering wheel to rotate</span>
-        <span class="g">Open palm</span><span>Left/right morphs the shape, up/down shifts colour</span>
         <span class="g">Hold a fist</span><span>Next fractal</span>
         <span class="g">Hold a peace sign</span><span>Next palette</span>
+        <span class="g">Hold a thumbs up</span><span>Autopilot (endless dive on Deep Dive)</span>
       </div>
       <h4>Face & body</h4>
       <div class="help-grid">
@@ -363,7 +367,7 @@ export class UI {
       </div>
       <h4>Keyboard & mouse</h4>
       <div class="help-grid">
-        <span><kbd>1</kbd>–<kbd>4</kbd> <kbd>←</kbd><kbd>→</kbd></span><span>Pick / cycle fractals</span>
+        <span><kbd>1</kbd>–<kbd>9</kbd> <kbd>←</kbd><kbd>→</kbd></span><span>Pick / cycle fractals</span>
         <span><kbd>P</kbd></span><span>Next palette</span>
         <span><kbd>Drag</kbd> <kbd>Wheel</kbd> <kbd>↑</kbd><kbd>↓</kbd></span><span>Pan and zoom</span>
         <span><kbd>Q</kbd> <kbd>E</kbd></span><span>Rotate</span>

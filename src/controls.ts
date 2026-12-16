@@ -42,6 +42,9 @@ export class Controls {
   value: ControlValues = defaults();
   /** Extra energy from body movement (camera), 0..1, decays on its own. */
   motionEnergy = 0;
+  /** Set per scene: deepest useful zoom, and fractal units per screen height at zoom 1. */
+  maxZoom = 4000;
+  panScale = 2.6;
 
   reset() {
     this.target = defaults();
@@ -66,14 +69,23 @@ export class Controls {
   }
 
   zoomBy(factor: number) {
-    this.target.zoom = clamp(this.target.zoom * factor, 0.3, 4000);
+    this.target.zoom = clamp(this.target.zoom * factor, 0.3, this.maxZoom);
+  }
+
+  /** Zoom while keeping the point under (sx, sy) fixed; sx right / sy up, in screen units from the centre. */
+  zoomAt(factor: number, sx: number, sy: number) {
+    const before = this.target.zoom;
+    this.zoomBy(factor);
+    const f = this.target.zoom / before;
+    // panBy measures at the new zoom; the point moved by s * (1/before - 1/after) * panScale.
+    if (f !== 1) this.panBy(sx * (f - 1), sy * (f - 1));
   }
 
   /** Pan by a screen-space delta (fractions of screen height), scaled to current zoom. */
   panBy(dx: number, dy: number) {
     const c = Math.cos(this.target.rot);
     const s = Math.sin(this.target.rot);
-    const scale = 2.6 / Math.max(this.target.zoom, 0.3);
+    const scale = this.panScale / Math.max(this.target.zoom, 0.3);
     this.target.panX += (c * dx + s * dy) * scale;
     this.target.panY += (-s * dx + c * dy) * scale;
   }

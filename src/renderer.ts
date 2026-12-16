@@ -16,11 +16,18 @@ interface Target {
   h: number;
 }
 
+export interface RefOrbitData {
+  data: Float32Array;
+  len: number;
+}
+
 export interface FrameInput {
   sceneA: number;
   sceneB: number;
   mix: number; // 0 = only A, 1 = only B
   uniforms: Uniforms; // shared scene uniforms
+  /** Extra uniforms for particular scenes (by index), e.g. deep-zoom parameters. */
+  sceneUniforms?: Record<number, Uniforms>;
   feedback: number;
   bloom: number;
   exposure: number;
@@ -40,6 +47,7 @@ export class Renderer {
   private feedback: Target[] = [];
   private fbIndex = 0;
   private hdr: boolean;
+  private refTex = new Map<number, { tex: WebGLTexture; version: number }>();
   scale = 0.6;
   private w = 0;
   private h = 0;
@@ -179,13 +187,38 @@ export class Renderer {
     if (loc) gl.uniform1i(loc, unit);
   }
 
-  private drawScene(index: number, target: Target, u: Uniforms) {
+  /** Upload a deep-zoom reference orbit for a scene (only when its version changes). */
+  setRef(index: number, orbit: RefOrbitData | null, version: number) {
+    if (!orbit) return;
+    const gl = this.gl;
+    let entry = this.refTex.get(index);
+    if (entry && entry.version === version) return;
+    if (!entry) {
+      entry = { tex: gl.createTexture()!, version: -1 };
+      this.refTex.set(index, entry);
+    }
+    const W = 2048;
+    const h = Math.max(1, Math.ceil(orbit.len / W));
+    const buf = new Float32Array(W * h * 2);
+    buf.set(orbit.data.subarray(0, Math.min(orbit.data.length, buf.length, orbit.len * 2)));
+    gl.bindTexture(gl.TEXTURE_2D, entry.tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, W, h, 0, gl.RG, gl.FLOAT, buf);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    entry.version = version;
+  }
+
+  private drawScene(index: number, target: Target, u: Uniforms, extra?: Uniforms) {
     const gl = this.gl;
     const p = this.ensureScene(index);
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
     gl.viewport(0, 0, target.w, target.h);
     gl.useProgram(p.prog);
-    this.setUniforms(p, { ...u, uRes: [target.w, target.h] });
+    const ref = this.refTex.get(index);
+    if (ref) this.setSampler(p, 'uRef', 3, ref.tex);
+    this.setUniforms(p, { ...u, ...(extra ?? {}), uRes: [target.w, target.h] });
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
@@ -195,8 +228,8 @@ export class Renderer {
     const [ta, tb] = this.sceneTargets;
     const crossfading = f.mix > 0.001 && f.mix < 0.999 && f.sceneA !== f.sceneB;
     const primary = f.mix >= 0.999 ? f.sceneB : f.sceneA;
-    this.drawScene(primary, ta, f.uniforms);
-    if (crossfading) this.drawScene(f.sceneB, tb, f.uniforms);
+    this.drawScene(primary, ta, f.uniforms, f.sceneUniforms?.[primary]);
+    if (crossfading) this.drawScene(f.sceneB, tb, f.uniforms, f.sceneUniforms?.[f.sceneB]);
 
     // Composite + feedback into the ping-pong buffer.
     const prev = this.feedback[this.fbIndex];

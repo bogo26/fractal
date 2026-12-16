@@ -20,6 +20,10 @@ export interface CameraEvents {
   nextScene: () => void;
   nextPalette: () => void;
   hype: () => void;
+  /** Thumbs-up held: let the autopilot take over (auto-dive on deep scenes). */
+  autopilot: () => void;
+  /** Any steering gesture: hand control back to the person. */
+  navigate: () => void;
 }
 
 export interface TrackingOptions {
@@ -32,14 +36,22 @@ type Pt = { x: number; y: number };
 
 const dist = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.y - b.y);
 
+type Gesture = 'fist' | 'thumbs' | 'peace' | 'three' | 'open' | 'point' | 'pinch' | 'other';
+
 /** What a single detected hand is doing this frame. */
 interface HandState {
   /** Mirrored so that moving your right hand right moves things right. */
   palm: Pt;
   pinch: boolean;
   pinchPoint: Pt;
+  /** Index fingertip (mirrored), used to steer when pointing. */
+  tip: Pt;
+  /** Apparent hand size: grows as the hand comes closer to the camera. */
+  size: number;
+  /** Hand roll angle (radians), for twist-to-rotate. */
+  roll: number;
   fingers: [boolean, boolean, boolean, boolean]; // index, middle, ring, pinky
-  gesture: 'fist' | 'peace' | 'open' | 'point' | 'pinch' | 'other';
+  gesture: Gesture;
 }
 
 function readHand(lm: NormalizedLandmark[]): HandState {
@@ -49,22 +61,82 @@ function readHand(lm: NormalizedLandmark[]): HandState {
   const fingers: HandState['fingers'] = [ext(8, 6), ext(12, 10), ext(16, 14), ext(20, 18)];
   const pinch = dist(lm[4], lm[8]) / size < 0.33;
   const count = fingers.filter(Boolean).length;
-  let gesture: HandState['gesture'] = 'other';
+  // Thumb sticks out (far from the index knuckle) and points up.
+  const thumbOut = dist(lm[4], lm[5]) / size > 0.6;
+  const thumbUp = thumbOut && lm[4].y < lm[3].y && lm[3].y < lm[2].y && lm[4].y < lm[5].y - size * 0.3;
+  let gesture: Gesture = 'other';
   if (pinch && !fingers[1]) gesture = 'pinch';
-  else if (count === 0) gesture = 'fist';
+  else if (count === 0) gesture = thumbUp ? 'thumbs' : 'fist';
   else if (fingers[0] && fingers[1] && !fingers[2] && !fingers[3]) gesture = 'peace';
+  else if (fingers[0] && fingers[1] && fingers[2] && !fingers[3]) gesture = 'three';
   else if (count === 4) gesture = 'open';
   else if (fingers[0] && count === 1) gesture = 'point';
   const pp = { x: 1 - (lm[4].x + lm[8].x) / 2, y: (lm[4].y + lm[8].y) / 2 };
-  return { palm: m(lm[9]), pinch: gesture === 'pinch', pinchPoint: pp, fingers, gesture };
+  const w = m(lm[0]), k = m(lm[9]);
+  const roll = Math.atan2(k.x - w.x, w.y - k.y); // 0 = fingers straight up
+  return { palm: m(lm[9]), pinch: gesture === 'pinch', pinchPoint: pp, tip: m(lm[8]), size, roll, fingers, gesture };
+}
+
+/** One hand followed across frames: smoothed positions plus a debounced gesture. */
+class HandTrack {
+  palm = new OneEuro2();
+  pinch = new OneEuro2();
+  tip = new OneEuro2();
+  size = new OneEuro();
+  roll = new OneEuro();
+  last: Pt;
+  seen = 0;
+  stable: Gesture;
+  private cand: Gesture;
+  private candFrames = 0;
+
+  constructor(h: HandState) {
+    this.last = h.palm;
+    this.stable = h.gesture;
+    this.cand = h.gesture;
+  }
+
+  setStrength(s: number) {
+    [this.palm, this.pinch, this.tip].forEach((f) => f.setStrength(s));
+    [this.size, this.roll].forEach((f) => f.setStrength(s));
+  }
+
+  update(h: HandState, t: number): HandState {
+    this.last = h.palm;
+    this.seen = t;
+    // A new gesture must hold for a few frames before it takes over (no flicker between poses).
+    if (h.gesture === this.cand) this.candFrames++;
+    else {
+      this.cand = h.gesture;
+      this.candFrames = 1;
+    }
+    const need = this.cand === 'pinch' || this.stable === 'pinch' ? 2 : 3;
+    if (this.cand !== this.stable && this.candFrames >= need) this.stable = this.cand;
+    const g = this.stable;
+    return {
+      ...h,
+      gesture: g,
+      pinch: g === 'pinch',
+      palm: this.palm.filter(h.palm, t),
+      pinchPoint: this.pinch.filter(h.pinchPoint, t),
+      tip: this.tip.filter(h.tip, t),
+      size: this.size.filter(h.size, t),
+      roll: this.roll.filter(h.roll, t),
+    };
+  }
 }
 
 /**
  * Camera tracking with MediaPipe (runs fully in the browser, nothing is uploaded).
  *
- * Hands:  pinch + move = drag; two hands = zoom (spread) and rotate (steering wheel);
- *         open palm left/right = morph, up/down = colour; hold a fist = next fractal;
- *         hold a peace sign = next palette.
+ * One hand (full navigation):
+ *   point (index finger) = steer: the view flies towards your fingertip, faster further out;
+ *   open palm = push towards the camera to zoom in (towards where your palm is), pull back to
+ *               zoom out, twist like a knob to rotate;
+ *   pinch + move = grab and drag precisely;
+ *   three fingers = left/right morphs the shape, up/down shifts colour;
+ *   hold a fist = next fractal; hold a peace sign = next palette; hold a thumbs-up = autopilot.
+ * Two hands: spread to zoom, tilt like a steering wheel to rotate.
  * Face:   turn / nod your head = tilt the view; open your mouth = intensity.
  * Body:   moving around adds energy; both hands above your head = hype burst.
  */
@@ -99,7 +171,12 @@ export class CameraController {
 
   // Smoothing: each tracked hand keeps filters for its palm and pinch point.
   private smoothing = 0.5;
-  private handTracks: { palm: OneEuro2; pinch: OneEuro2; last: Pt; seen: number }[] = [];
+  private handTracks: HandTrack[] = [];
+  /** Multiplier for how fast steering / zoom / rotate gestures move the view. */
+  gestureSpeed = 1;
+  private lastDetectT = 0;
+  // One-hand gesture anchors (set when a gesture starts).
+  private openRef: { size: number; roll: number; rot: number } | null = null;
   private tiltX = new OneEuro();
   private tiltY = new OneEuro();
   private jawF = new OneEuro();
@@ -109,13 +186,10 @@ export class CameraController {
   setSmoothing(s: number) {
     this.smoothing = clamp(s, 0, 1);
     for (const f of [this.tiltX, this.tiltY, this.jawF, this.motionF]) f.setStrength(this.smoothing);
-    for (const t of this.handTracks) {
-      t.palm.setStrength(this.smoothing);
-      t.pinch.setStrength(this.smoothing);
-    }
+    for (const t of this.handTracks) t.setStrength(this.smoothing);
   }
 
-  /** Match hands to tracks from previous frames and filter their positions. */
+  /** Match hands to tracks from previous frames, filter their positions and debounce gestures. */
   private smoothHands(hands: HandState[], t: number): HandState[] {
     this.handTracks = this.handTracks.filter((tr) => t - tr.seen < 0.35);
     const free = [...this.handTracks];
@@ -131,14 +205,11 @@ export class CameraController {
       });
       let tr = best >= 0 ? free.splice(best, 1)[0] : undefined;
       if (!tr) {
-        tr = { palm: new OneEuro2(), pinch: new OneEuro2(), last: h.palm, seen: t };
-        tr.palm.setStrength(this.smoothing);
-        tr.pinch.setStrength(this.smoothing);
+        tr = new HandTrack(h);
+        tr.setStrength(this.smoothing);
         this.handTracks.push(tr);
       }
-      tr.last = h.palm;
-      tr.seen = t;
-      return { ...h, palm: tr.palm.filter(h.palm, t), pinchPoint: tr.pinch.filter(h.pinchPoint, t) };
+      return tr.update(h, t);
     });
   }
 
@@ -201,6 +272,7 @@ export class CameraController {
     this.lastFace = null;
     this.lastPose = null;
     this.handTracks = [];
+    this.openRef = null;
     [this.tiltX, this.tiltY, this.jawF, this.motionF].forEach((f) => f.reset());
     this.controls.target.tiltX = 0;
     this.controls.target.tiltY = 0;
@@ -218,9 +290,12 @@ export class CameraController {
     if (this.options.hands && this.hands) {
       const r = this.hands.detectForVideo(this.video, ts);
       this.lastHands = r.landmarks;
-      const hands = this.smoothHands(r.landmarks.map(readHand), ts / 1000);
+      const t = ts / 1000;
+      const hdt = clamp(t - this.lastDetectT, 0.001, 0.1);
+      this.lastDetectT = t;
+      const hands = this.smoothHands(r.landmarks.map(readHand), t);
       this.lastGestures = hands.map((h) => h.gesture);
-      this.applyHands(hands, now);
+      this.applyHands(hands, now, hdt);
     } else {
       this.lastHands = [];
     }
@@ -248,10 +323,17 @@ export class CameraController {
     }
   }
 
-  private applyHands(hands: HandState[], now: number) {
+  /** Screen-unit offset from the centre for a mirrored camera point (x right, y up). */
+  private toScreen(p: Pt): [number, number] {
+    const unit = Math.min(innerWidth, innerHeight);
+    return [((p.x - 0.5) * innerWidth) / unit, (-(p.y - 0.5) * innerHeight) / unit];
+  }
+
+  applyHands(hands: HandState[], now: number, dt = 1 / 30) {
     const c = this.controls;
+    const speed = this.gestureSpeed;
     if (hands.length >= 2) {
-      // Two hands: steering wheel. Distance = zoom, angle = rotation.
+      // Two hands: steering wheel. Distance = zoom (towards the midpoint), angle = rotation.
       const [a, b] = hands[0].palm.x < hands[1].palm.x ? [hands[0], hands[1]] : [hands[1], hands[0]];
       const d = dist(a.palm, b.palm);
       const ang = Math.atan2(b.palm.y - a.palm.y, b.palm.x - a.palm.x);
@@ -259,42 +341,91 @@ export class CameraController {
         this.twoHandStart = { d, a: ang, zoom: c.target.zoom, rot: c.target.rot };
       } else {
         const ratio = d / Math.max(this.twoHandStart.d, 0.05);
-        c.target.zoom = clamp(this.twoHandStart.zoom * Math.pow(ratio, 2.2), 0.3, 4000);
+        const want = this.twoHandStart.zoom * Math.pow(ratio, 2.2 * speed);
+        const [sx, sy] = this.toScreen({ x: (a.palm.x + b.palm.x) / 2, y: (a.palm.y + b.palm.y) / 2 });
+        c.zoomAt(want / c.target.zoom, sx, sy);
         c.target.rot = this.twoHandStart.rot - (ang - this.twoHandStart.a);
       }
       this.dragFrom = null;
+      this.openRef = null;
       this.status = 'Two hands: zoom + rotate';
+      this.events.navigate();
       this.trackHold(null, now);
       return;
     }
     this.twoHandStart = null;
     if (hands.length === 0) {
       this.dragFrom = null;
+      this.openRef = null;
       this.status = '';
       this.trackHold(null, now);
       return;
     }
     const h = hands[0];
-    if (h.pinch) {
-      // Pinch and drag the fractal around.
+
+    // Pinch: grab and drag, 1:1 with the hand.
+    if (h.gesture === 'pinch') {
       if (this.dragFrom) {
-        const dx = h.pinchPoint.x - this.dragFrom.x;
-        const dy = h.pinchPoint.y - this.dragFrom.y;
-        c.panBy(-dx * 1.6, dy * 1.6);
+        const [x0, y0] = this.toScreen(this.dragFrom);
+        const [x1, y1] = this.toScreen(h.pinchPoint);
+        c.panBy(-(x1 - x0) * 1.3, -(y1 - y0) * 1.3);
       }
       this.dragFrom = h.pinchPoint;
       this.status = 'Pinch: drag';
+      this.events.navigate();
     } else {
       this.dragFrom = null;
     }
+
+    // Point: fly towards the fingertip. Dead zone in the middle, smooth power curve outside.
+    if (h.gesture === 'point') {
+      const [sx, sy] = this.toScreen(h.tip);
+      const r = Math.hypot(sx, sy);
+      const dead = 0.08;
+      if (r > dead) {
+        const k = Math.pow(Math.min(1, (r - dead) / 0.5), 1.6) * 1.1 * speed;
+        c.panBy((sx / r) * k * dt, (sy / r) * k * dt);
+      }
+      this.status = r > dead ? 'Point: steering' : 'Point: move your finger off-centre to steer';
+      this.events.navigate();
+    }
+
+    // Open palm: push / pull to zoom (towards the palm), twist to rotate.
     if (h.gesture === 'open') {
+      if (!this.openRef) this.openRef = { size: h.size, roll: h.roll, rot: c.target.rot };
+      const rel = Math.log(h.size / this.openRef.size); // >0 closer, <0 further
+      const dead = 0.07;
+      const push = Math.sign(rel) * Math.max(0, Math.abs(rel) - dead);
+      if (push !== 0) {
+        const [sx, sy] = this.toScreen(h.palm);
+        c.zoomAt(Math.exp(push * 4.5 * speed * dt), sx * 0.5, sy * 0.5);
+      }
+      let twist = h.roll - this.openRef.roll;
+      if (Math.abs(twist) < 0.1) twist = 0;
+      else twist -= Math.sign(twist) * 0.1;
+      c.target.rot = this.openRef.rot - twist * 1.2;
+      this.status = push > 0 ? 'Palm: zooming in' : push < 0 ? 'Palm: zooming out' : 'Palm: push / pull to zoom, twist to rotate';
+      this.events.navigate();
+    } else {
+      this.openRef = null;
+    }
+
+    if (h.gesture === 'three') {
       c.target.morph = clamp((h.palm.x - 0.15) / 0.7, 0, 1);
       c.target.hue = (0.5 - h.palm.y) * 0.8;
-      this.status = 'Open hand: morph + colour';
+      this.status = 'Three fingers: morph + colour';
     }
-    if (h.gesture === 'fist') this.status = 'Fist: hold for next fractal';
-    if (h.gesture === 'peace') this.status = 'Peace: hold for next palette';
-    this.trackHold(h.gesture === 'fist' || h.gesture === 'peace' ? h.gesture : null, now);
+    if (h.gesture === 'fist') this.status = `Fist: hold for next fractal ${this.holdPct(now)}`;
+    if (h.gesture === 'peace') this.status = `Peace: hold for next palette ${this.holdPct(now)}`;
+    if (h.gesture === 'thumbs') this.status = `Thumbs up: hold for autopilot ${this.holdPct(now)}`;
+    const holdable = h.gesture === 'fist' || h.gesture === 'peace' || h.gesture === 'thumbs';
+    this.trackHold(holdable ? h.gesture : null, now);
+  }
+
+  private holdPct(now: number) {
+    if (this.holdFired) return '✓';
+    const p = Math.min(1, (now - this.holdSince) / 0.7);
+    return '▮'.repeat(Math.round(p * 5)) + '▯'.repeat(5 - Math.round(p * 5));
   }
 
   private trackHold(g: string | null, now: number) {
@@ -308,6 +439,7 @@ export class CameraController {
       this.holdFired = true;
       if (g === 'fist') this.events.nextScene();
       if (g === 'peace') this.events.nextPalette();
+      if (g === 'thumbs') this.events.autopilot();
     }
   }
 

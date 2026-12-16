@@ -39,7 +39,10 @@ void main() {
   float len = 0.2;
   float s = 1.0;
   float tip = 1e9;
-  for (int i = 0; i < 13; i++) {
+  // More branch levels as you zoom in, so the canopy never runs out of twigs.
+  int levels = int(clamp(13.0 + log(max(uZoom, 1.0)) / log(1.0 / 0.76), 13.0, 48.0));
+  for (int i = 0; i < 48; i++) {
+    if (i >= levels) break;
     float fi = float(i);
     float w = 0.012 * pow(0.78, fi);
     float d = segDist(p, len) / s - w;
@@ -52,7 +55,7 @@ void main() {
     p = rot2(-(spread + sway * (1.0 + fi * 0.3))) * p;
     p /= 0.76;
     s /= 0.76;
-    if (i == 12) tip = length(p) / s;
+    if (i == levels - 1) tip = length(p) / s;
   }
   // Blossoms at the tips, flaring on beats.
   float bloom = exp(-tip / (px * (3.0 + 8.0 * uBeat)));
@@ -288,8 +291,8 @@ void main() {
 `;
 
 export const SCENES_2: SceneDef[] = [
-  { id: 'forest', name: 'Neon Forest', cost: 2, frag: forest },
-  { id: 'inferno', name: 'Burning Armada', cost: 1, frag: inferno },
-  { id: 'hyperbolic', name: 'Hyperbolic Escher', cost: 1, frag: hyperbolic },
-  { id: 'mandelbox', name: 'Mandelbox Metropolis', cost: 4, frag: mandelbox },
+  { id: 'forest', name: 'Neon Forest', cost: 2, frag: forest, maxZoom: 2e4, panScale: 4 },
+  { id: 'inferno', name: 'Burning Armada', cost: 1, frag: inferno, maxZoom: 3e3, panScale: 1.8 },
+  { id: 'hyperbolic', name: 'Hyperbolic Escher', cost: 1, frag: hyperbolic, maxZoom: 30 },
+  { id: 'mandelbox', name: 'Mandelbox Metropolis', cost: 4, frag: mandelbox, maxZoom: 8 },
 ];

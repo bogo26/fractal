@@ -2,7 +2,8 @@
 
 Endless fractals in the browser that dance to your music and follow your hands, face and body through the camera.
 
-- **8 GPU fractal scenes**: Julia Bloom, Mandelbulb (3D), Kaleido Tunnel, Apollonian Cathedral, Neon Forest (a recursive tree over a lake), Burning Armada (the Burning Ship fractal on fire), Hyperbolic Escher (a {7,3} Poincaré-disk tiling gliding through hyperbolic space) and Mandelbox (3D), with smooth crossfades, trails, bloom and 7 colour palettes.
+- **9 GPU fractal scenes**: Julia Bloom (deep zoom), Mandelbulb (3D), Kaleido Tunnel, Apollonian Cathedral, Neon Forest (a recursive tree over a lake), Burning Armada (the Burning Ship fractal on fire), Hyperbolic Escher (a {7,3} Poincaré-disk tiling gliding through hyperbolic space) Mandelbox (3D) and Deep Dive (the Mandelbrot set with endless zoom), with smooth crossfades, trails, bloom and 7 colour palettes.
+- **Deep zoom**: Deep Dive and Julia Bloom use perturbation rendering (a high-precision BigInt reference orbit on the CPU, float deltas on the GPU) so you can zoom to about 10^30. Left alone, Deep Dive auto-dives into spirals at Misiurewicz points and moves on to the next one; Julia Bloom dives toward its repelling fixed point.
 - **Music reactive**: listens to another browser tab (e.g. the Spotify web player), the microphone, or an audio file. Bass, mids, highs and beats drive zoom, shape, colour and glow; tempo is estimated live.
 - **Camera control**: MediaPipe hand, face and pose tracking, entirely on your device.
 - **Spotify extras** (optional): now playing, play / skip, and a palette taken from the album art.
@@ -29,17 +30,22 @@ Open the printed URL in **Chrome or Edge** (tab-audio capture is Chromium-only).
 
 | Gesture | Does |
 | --- | --- |
-| Pinch + move | Drag the fractal |
+| Point a finger | Fly that way (further from centre = faster) |
+| Open palm | Push toward the camera to zoom in, pull back to zoom out, twist to rotate |
+| Pinch + move | Grab and drag the fractal |
+| Three fingers | Left/right morphs the shape, up/down shifts colour |
 | Two hands | Spread to zoom, tilt like a steering wheel to rotate |
-| Open palm | Left/right morphs the shape, up/down shifts colour |
 | Hold a fist | Next fractal |
 | Hold a peace sign | Next palette |
+| Hold a thumbs up | Autopilot (any navigation gesture takes back control) |
 | Turn / nod head | Tilt and orbit the view |
 | Open mouth | Boost the glow |
 | Move / dance | Adds energy and speed |
 | Both hands above head | Hype burst |
 
-Keyboard: `1`–`8` / `←` `→` scenes, `P` palette, drag / wheel / `↑` `↓` pan and zoom, `Q` `E` rotate, `[` `]` morph, `T` tap a beat, `A` auto scenes, `C` camera, `R` reset, `H` hide UI, `F` fullscreen, `D` debug, `?` help.
+One hand is enough to pan, zoom and rotate. *Gesture speed* in Settings scales how far gestures move the view.
+
+Keyboard: `1`–`9` / `←` `→` scenes, `P` palette, drag / wheel / `↑` `↓` pan and zoom, `Q` `E` rotate, `[` `]` morph, `T` tap a beat, `A` auto scenes, `C` camera, `R` reset, `H` hide UI, `F` fullscreen, `D` debug, `?` help.
 
 Touch: drag to pan, pinch to zoom, twist to rotate, tap the scene number to go to the next scene.
 
@@ -57,6 +63,8 @@ Spotify no longer gives new apps access to track audio analysis, and its players
 - `src/shaders/post.ts`: crossfade, trails, bloom, colour grade
 - `src/renderer.ts`: WebGL2 pipeline with dynamic resolution
 - `src/input/audio.ts`: band analysis, onset detection, BPM
+- `src/deep.ts`: BigInt reference orbits, Misiurewicz / Julia targets, deep view state
+- `src/shaders/deep.ts`: perturbation iteration shared by the deep scenes
 - `src/input/camera.ts`: MediaPipe tracking and gesture mapping
 - `src/input/spotify.ts`: PKCE sign-in, now playing, album colours
 - `src/main.ts`: app loop, autopilot, keyboard/mouse

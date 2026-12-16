@@ -17,6 +17,8 @@ export interface Settings {
   audioSmoothing: number;
   /** 0..1 */
   cameraSmoothing: number;
+  /** Multiplier for how far hand gestures move the view. */
+  gestureSpeed: number;
 }
 
 const KEY = 'fractal.settings.v1';
@@ -37,6 +39,7 @@ export const DEFAULT_SETTINGS: Settings = {
   // A little smoother than the original fixed values.
   audioSmoothing: 0.55,
   cameraSmoothing: 0.6,
+  gestureSpeed: 1,
 };
 
 export function loadSettings(): Settings {

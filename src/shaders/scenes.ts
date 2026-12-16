@@ -1,5 +1,6 @@
 import { COMMON } from './common';
 import { SCENES_2 } from './scenes2';
+import { JULIA_DEEP, MANDEL_DEEP } from './deep';
 
 export interface SceneDef {
   id: string;
@@ -7,60 +8,13 @@ export interface SceneDef {
   /** Relative GPU cost: the renderer uses it to pick a starting resolution. */
   cost: number;
   frag: string;
+  /** How far in you can zoom before the scene runs out of detail. */
+  maxZoom: number;
+  /** Fractal units per screen height at zoom 1 (keeps drag-to-pan 1:1). */
+  panScale?: number;
+  /** Deep-zoom scenes use the high-precision perturbation engine. */
+  deep?: { julia: boolean; homeX: number; homeY: number };
 }
-
-// ---------------------------------------------------------------------------
-// 1. Julia bloom: a 2D Julia set whose constant orbits the Mandelbrot boundary.
-// ---------------------------------------------------------------------------
-const julia = COMMON + /* glsl */ `
-void main() {
-  vec2 uv = screenUV();
-  // Head tilt gives a subtle perspective skew, so 2D scenes respond to it too.
-  uv *= 1.0 + 0.25 * dot(uv, uTilt);
-  uv = rot2(uRot) * uv;
-
-  float zoom = 1.3 * uZoom * (1.0 + 0.04 * uBass);
-  vec2 z = uv * (2.6 / zoom) + uPan;
-
-  float t = uTime * 0.05 + uMorph * 2.4;
-  // Walk the constant around the main cardioid edge, where Julia sets are richest.
-  vec2 cc = 0.5 * vec2(cos(t), sin(t));
-  vec2 c = cc - 0.25 * vec2(cos(2.0 * t), sin(2.0 * t));
-  c *= 1.0 + 0.012 * sin(uTime * 0.7) + 0.02 * uMid;
-
-  const int MAXI = 260;
-  float trap = 1e9;
-  float trapLine = 1e9;
-  float n = 0.0;
-  float r2 = 0.0;
-  vec2 trapCenter = 0.35 * vec2(cos(uTime * 0.21), sin(uTime * 0.17));
-  for (int i = 0; i < MAXI; i++) {
-    z = vec2(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y) + c;
-    r2 = dot(z, z);
-    trap = min(trap, abs(length(z - trapCenter) - (0.45 + 0.2 * uBass)));
-    trapLine = min(trapLine, abs(z.y + 0.3 * sin(z.x * 2.0 + uTime * 0.3)));
-    if (r2 > 1024.0) break;
-    n += 1.0;
-  }
-
-  vec3 col;
-  float edge = 1.0; // 0 far outside the set, 1 near/inside it
-  if (n >= float(MAXI)) {
-    // Interior: deep, slowly breathing colour from the trap.
-    col = pal(trap * 1.5 + 0.6) * 0.16 * (0.5 + uLevel);
-  } else {
-    float sn = n - log2(log2(r2)) + 4.0;
-    edge = smoothstep(3.0, 40.0, sn);
-    col = pal(sn * 0.025 + uTime * 0.015) * (0.06 + 1.25 * pow(edge, 1.6));
-    col *= 0.65 + 0.35 * cos(sn * 0.35 - uTime * (0.6 + 2.0 * uMid));
-  }
-  float glow = exp(-trap * (16.0 - 6.0 * uIntensity)) * (0.15 + 0.85 * edge);
-  col += pal(trap * 3.0 + 0.3 + uHigh * 0.5) * glow * (0.45 + 0.8 * uIntensity + 0.8 * uBeat);
-  col += pal(0.8) * exp(-trapLine * 60.0) * 0.2 * (uHigh + 0.2) * edge;
-
-  outColor = vec4(col, 1.0);
-}
-`;
 
 // ---------------------------------------------------------------------------
 // 2. Mandelbulb: raymarched 3D power fractal; power morphs with the music.
@@ -296,10 +250,20 @@ void main() {
 `;
 
 const BASE: SceneDef[] = [
-  { id: 'julia', name: 'Julia Bloom', cost: 1, frag: julia },
-  { id: 'bulb', name: 'Mandelbulb', cost: 4, frag: mandelbulb },
-  { id: 'kaleido', name: 'Kaleido Tunnel', cost: 1, frag: kaleido },
-  { id: 'apollonian', name: 'Apollonian Cathedral', cost: 3, frag: apollonian },
+  { id: 'julia', name: 'Julia Bloom', cost: 2, frag: JULIA_DEEP, maxZoom: 1e28, panScale: 2.0, deep: { julia: true, homeX: 0, homeY: 0 } },
+  { id: 'bulb', name: 'Mandelbulb', cost: 4, frag: mandelbulb, maxZoom: 6 },
+  { id: 'kaleido', name: 'Kaleido Tunnel', cost: 1, frag: kaleido, maxZoom: 40 },
+  { id: 'apollonian', name: 'Apollonian Cathedral', cost: 3, frag: apollonian, maxZoom: 4 },
 ];
 
-export const SCENES: SceneDef[] = [...BASE, ...SCENES_2];
+const DEEP_DIVE: SceneDef = {
+  id: 'deep',
+  name: 'Deep Dive',
+  cost: 3,
+  frag: MANDEL_DEEP,
+  maxZoom: 1e30,
+  panScale: 2.8,
+  deep: { julia: false, homeX: -0.6, homeY: 0 },
+};
+
+export const SCENES: SceneDef[] = [...BASE, ...SCENES_2, DEEP_DIVE];
