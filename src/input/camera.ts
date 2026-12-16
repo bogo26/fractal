@@ -8,6 +8,7 @@ import {
 import wasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.js?url';
 import wasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
 import { Controls, clamp } from '../controls';
+import { OneEuro, OneEuro2 } from './smoothing';
 
 const MODELS = {
   hand: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
@@ -96,6 +97,51 @@ export class CameraController {
   /** Per-hand gesture names from the last frame (for the debug view). */
   lastGestures: string[] = [];
 
+  // Smoothing: each tracked hand keeps filters for its palm and pinch point.
+  private smoothing = 0.5;
+  private handTracks: { palm: OneEuro2; pinch: OneEuro2; last: Pt; seen: number }[] = [];
+  private tiltX = new OneEuro();
+  private tiltY = new OneEuro();
+  private jawF = new OneEuro();
+  private motionF = new OneEuro();
+
+  /** 0 = raw tracking, 1 = very smooth (more lag). */
+  setSmoothing(s: number) {
+    this.smoothing = clamp(s, 0, 1);
+    for (const f of [this.tiltX, this.tiltY, this.jawF, this.motionF]) f.setStrength(this.smoothing);
+    for (const t of this.handTracks) {
+      t.palm.setStrength(this.smoothing);
+      t.pinch.setStrength(this.smoothing);
+    }
+  }
+
+  /** Match hands to tracks from previous frames and filter their positions. */
+  private smoothHands(hands: HandState[], t: number): HandState[] {
+    this.handTracks = this.handTracks.filter((tr) => t - tr.seen < 0.35);
+    const free = [...this.handTracks];
+    return hands.map((h) => {
+      let best = -1;
+      let bestD = 0.3;
+      free.forEach((tr, i) => {
+        const d = dist(tr.last, h.palm);
+        if (d < bestD) {
+          bestD = d;
+          best = i;
+        }
+      });
+      let tr = best >= 0 ? free.splice(best, 1)[0] : undefined;
+      if (!tr) {
+        tr = { palm: new OneEuro2(), pinch: new OneEuro2(), last: h.palm, seen: t };
+        tr.palm.setStrength(this.smoothing);
+        tr.pinch.setStrength(this.smoothing);
+        this.handTracks.push(tr);
+      }
+      tr.last = h.palm;
+      tr.seen = t;
+      return { ...h, palm: tr.palm.filter(h.palm, t), pinchPoint: tr.pinch.filter(h.pinchPoint, t) };
+    });
+  }
+
   constructor(private controls: Controls, private events: CameraEvents) {
     this.video = document.createElement('video');
     this.video.playsInline = true;
@@ -154,6 +200,8 @@ export class CameraController {
     this.lastHands = [];
     this.lastFace = null;
     this.lastPose = null;
+    this.handTracks = [];
+    [this.tiltX, this.tiltY, this.jawF, this.motionF].forEach((f) => f.reset());
     this.controls.target.tiltX = 0;
     this.controls.target.tiltY = 0;
   }
@@ -170,7 +218,7 @@ export class CameraController {
     if (this.options.hands && this.hands) {
       const r = this.hands.detectForVideo(this.video, ts);
       this.lastHands = r.landmarks;
-      const hands = r.landmarks.map(readHand);
+      const hands = this.smoothHands(r.landmarks.map(readHand), ts / 1000);
       this.lastGestures = hands.map((h) => h.gesture);
       this.applyHands(hands, now);
     } else {
@@ -182,10 +230,10 @@ export class CameraController {
       this.lastFace = r.faceLandmarks[0] ?? null;
       const m = r.facialTransformationMatrixes?.[0]?.data;
       const shapes = r.faceBlendshapes?.[0]?.categories;
-      if (m) this.applyHead(m);
+      if (m) this.applyHead(m, ts / 1000);
       if (shapes) {
         const jaw = shapes.find((c) => c.categoryName === 'jawOpen')?.score ?? 0;
-        this.jaw += (jaw - this.jaw) * 0.5;
+        this.jaw = clamp(this.jawF.filter(jaw, ts / 1000), 0, 1);
       }
     } else if (!this.options.face) {
       this.lastFace = null;
@@ -194,7 +242,7 @@ export class CameraController {
     if (this.options.body && this.pose && this.frame % 3 === 1) {
       const r = this.pose.detectForVideo(this.video, ts);
       this.lastPose = r.landmarks[0] ?? null;
-      if (this.lastPose) this.applyPose(this.lastPose);
+      if (this.lastPose) this.applyPose(this.lastPose, ts / 1000);
     } else if (!this.options.body) {
       this.lastPose = null;
     }
@@ -263,23 +311,23 @@ export class CameraController {
     }
   }
 
-  private applyHead(m: number[]) {
+  private applyHead(m: number[], t = performance.now() / 1000) {
     // Column-major 4x4: R[row][col] = m[col * 4 + row].
     const yaw = Math.atan2(m[8], m[10]);
     const pitch = Math.asin(clamp(-m[9], -1, 1));
     // Mirror yaw to match the mirrored preview; ±35° maps to the full range.
-    this.controls.target.tiltX = clamp(-yaw / 0.6, -1, 1);
-    this.controls.target.tiltY = clamp(-pitch / 0.5, -1, 1);
+    this.controls.target.tiltX = this.tiltX.filter(clamp(-yaw / 0.6, -1, 1), t);
+    this.controls.target.tiltY = this.tiltY.filter(clamp(-pitch / 0.5, -1, 1), t);
   }
 
-  private applyPose(lm: NormalizedLandmark[]) {
+  private applyPose(lm: NormalizedLandmark[], t: number) {
     // Upper body joints: shoulders, elbows, wrists, hips.
     const idx = [11, 12, 13, 14, 15, 16, 23, 24];
     const pts = idx.map((i) => ({ x: lm[i].x, y: lm[i].y }));
     if (this.prevPose) {
       let motion = 0;
       pts.forEach((p, i) => (motion += dist(p, this.prevPose![i])));
-      const e = clamp(motion * 4, 0, 1);
+      const e = clamp(this.motionF.filter(clamp(motion * 4, 0, 1), t), 0, 1);
       this.controls.motionEnergy = Math.max(this.controls.motionEnergy, e);
     }
     this.prevPose = pts;

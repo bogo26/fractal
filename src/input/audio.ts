@@ -31,6 +31,20 @@ export class AudioEngine {
   bpm = 0;
   /** Reactivity multiplier from the UI. */
   sensitivity = 1;
+  /** 0 = snappy and twitchy, 1 = slow and smooth. */
+  private smoothing = 0.5;
+  private attack = 25;
+  private release = 6;
+  private beatDecay = 6;
+
+  setSmoothing(s: number) {
+    this.smoothing = Math.min(1, Math.max(0, s));
+    const k = this.smoothing;
+    this.attack = 40 + (10 - 40) * k;
+    this.release = 12 + (2.2 - 12) * k;
+    this.beatDecay = 9 + (3.2 - 9) * k;
+    if (this.analyser) this.analyser.smoothingTimeConstant = 0.35 + 0.5 * k;
+  }
   onEnded: (() => void) | null = null;
 
   /** Latest byte spectrum (for the debug view). */
@@ -47,7 +61,7 @@ export class AudioEngine {
       this.ctx = new AudioContext({ latencyHint: 'interactive' });
       this.analyser = this.ctx.createAnalyser();
       this.analyser.fftSize = 2048;
-      this.analyser.smoothingTimeConstant = 0.55;
+      this.analyser.smoothingTimeConstant = 0.35 + 0.5 * this.smoothing;
       this.freq = new Uint8Array(this.analyser.frequencyBinCount);
       this.prevSpectrum = new Float32Array(this.analyser.frequencyBinCount);
     }
@@ -143,7 +157,7 @@ export class AudioEngine {
 
   /** Sample the analyser and return the current signals. Call once per frame. */
   update(dt: number, now: number): AudioSignals {
-    this.beat *= Math.exp(-dt * 6);
+    this.beat *= Math.exp(-dt * this.beatDecay);
     if (!this.analyser || !this.kind) {
       const s = silentAudio();
       s.beat = this.beat;
@@ -173,7 +187,7 @@ export class AudioEngine {
       this.peaks[key] = Math.max(raw[key], this.peaks[key] * Math.exp(-dt / 8), 0.04);
       const norm = Math.min(1, (raw[key] / this.peaks[key]) ** 1.6 * this.sensitivity);
       // Fast attack, slower release.
-      const rate = norm > this.smooth[key] ? 25 : 6;
+      const rate = norm > this.smooth[key] ? this.attack : this.release;
       this.smooth[key] += (norm - this.smooth[key]) * (1 - Math.exp(-rate * dt));
       out[key] = this.smooth[key];
     }

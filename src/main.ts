@@ -222,6 +222,8 @@ class App {
   private applySettings(s: Settings) {
     this.settings = s;
     this.audio.sensitivity = s.reactivity;
+    this.audio.setSmoothing(s.audioSmoothing);
+    this.camera.setSmoothing(s.cameraSmoothing);
     this.camera.options = { hands: s.hands, face: s.face, body: s.body };
     this.ui.setCamera(this.camera.running, s.showCamera);
     if (s.quality !== 'auto') {

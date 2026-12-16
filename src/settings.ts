@@ -13,6 +13,10 @@ export interface Settings {
   face: boolean;
   body: boolean;
   showCamera: boolean;
+  /** 0..1 */
+  audioSmoothing: number;
+  /** 0..1 */
+  cameraSmoothing: number;
 }
 
 const KEY = 'fractal.settings.v1';
@@ -30,6 +34,9 @@ export const DEFAULT_SETTINGS: Settings = {
   // Pose tracking is the heaviest model; phones skip it unless turned on.
   body: !IS_PHONE,
   showCamera: true,
+  // A little smoother than the original fixed values.
+  audioSmoothing: 0.55,
+  cameraSmoothing: 0.6,
 };
 
 export function loadSettings(): Settings {

@@ -6,6 +6,7 @@ Endless fractals in the browser that dance to your music and follow your hands, 
 - **Music reactive**: listens to another browser tab (e.g. the Spotify web player), the microphone, or an audio file. Bass, mids, highs and beats drive zoom, shape, colour and glow; tempo is estimated live.
 - **Camera control**: MediaPipe hand, face and pose tracking, entirely on your device.
 - **Spotify extras** (optional): now playing, play / skip, and a palette taken from the album art.
+- **Adjustable smoothing** (Settings): *Sound smoothing* sets how fast levels and beat flashes rise and fall; *Camera smoothing* filters hand, head, mouth and body tracking with a One Euro filter (steady when you hold still, responsive when you move fast).
 - Auto quality, auto scene changes (timed and on drops), keyboard, mouse and touch controls.
 - **Phones**: touch drag / pinch / twist, mic or file audio (mobile browsers can't share tab audio), lighter tracking by default, portrait-friendly framing.
 - **Debug mode**: press `D` (or `` ` ``), or open with `?debug`. Shows FPS, render scale and buffers, audio bands / beat / BPM / spectrum, tracking state and gestures, live control values, plus sliders, freeze-time, fire beat/hype and "copy state".

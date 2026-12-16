@@ -200,7 +200,7 @@ export class UI {
     const s = this.settings;
     const p = this.panel;
     p.append(h('h3', '', 'Visuals'));
-    const slider = (key: 'speed' | 'reactivity' | 'trails' | 'bloom', label: string, min: number, max: number, step: number, fmt: (v: number) => string) => {
+    const slider = (key: 'speed' | 'reactivity' | 'trails' | 'bloom' | 'audioSmoothing' | 'cameraSmoothing', label: string, min: number, max: number, step: number, fmt: (v: number) => string) => {
       const row = h('div', 'row');
       const lab = h('label', '', `<span>${label}</span><span>${fmt(s[key])}</span>`);
       const inp = h('input');
@@ -220,6 +220,8 @@ export class UI {
     const pct = (v: number) => `${Math.round(v * 100)}%`;
     slider('speed', 'Speed', 0.1, 2.5, 0.05, (v) => `${v.toFixed(2)}×`);
     slider('reactivity', 'Music reactivity', 0, 2, 0.05, pct);
+    const smoothLabel = (v: number) => (v < 0.2 ? 'Snappy' : v < 0.45 ? 'Light' : v < 0.7 ? 'Smooth' : v < 0.9 ? 'Silky' : 'Floaty');
+    slider('audioSmoothing', 'Sound smoothing', 0, 1, 0.01, smoothLabel);
     slider('trails', 'Trails', 0, 0.95, 0.01, pct);
     slider('bloom', 'Glow', 0, 1.6, 0.05, pct);
 
@@ -261,6 +263,7 @@ export class UI {
     toggle('autoScenes', 'Auto-change scenes');
     toggle('artPalette', 'Colours from album art');
     p.append(h('h3', '', 'Camera tracking'));
+    slider('cameraSmoothing', 'Camera smoothing', 0, 1, 0.01, smoothLabel);
     toggle('hands', 'Hands & fingers');
     toggle('face', 'Face & head');
     toggle('body', 'Body movement');
