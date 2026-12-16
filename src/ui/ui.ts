@@ -1,5 +1,5 @@
 import { icons } from './icons';
-import type { Settings } from '../settings';
+import { DEFAULT_SETTINGS, type Settings } from '../settings';
 import type { NowPlaying } from '../input/spotify';
 import type { AudioSourceKind } from '../input/audio';
 
@@ -202,18 +202,34 @@ export class UI {
     p.append(h('h3', '', 'Visuals'));
     const slider = (key: 'speed' | 'reactivity' | 'trails' | 'bloom' | 'audioSmoothing' | 'cameraSmoothing', label: string, min: number, max: number, step: number, fmt: (v: number) => string) => {
       const row = h('div', 'row');
-      const lab = h('label', '', `<span>${label}</span><span>${fmt(s[key])}</span>`);
+      const lab = h('label', '', `<span class="lname">${label}</span><span>${fmt(s[key])}</span>`);
+      const reset = h('button', 'reset', icons.reset);
+      reset.title = 'Reset to default';
+      reset.setAttribute('aria-label', `Reset ${label} to default`);
+      lab.firstElementChild!.append(reset);
       const inp = h('input');
       inp.type = 'range';
       inp.min = String(min);
       inp.max = String(max);
       inp.step = String(step);
       inp.value = String(s[key]);
+      const sync = () => {
+        (lab.lastChild as HTMLElement).textContent = fmt(s[key]);
+        reset.classList.toggle('show', Math.abs(s[key] - DEFAULT_SETTINGS[key]) > step / 2);
+      };
       inp.oninput = () => {
         s[key] = Number(inp.value);
-        (lab.lastChild as HTMLElement).textContent = fmt(s[key]);
+        sync();
         this.handlers.settingsChanged(s);
       };
+      reset.onclick = (e) => {
+        e.preventDefault();
+        s[key] = DEFAULT_SETTINGS[key];
+        inp.value = String(s[key]);
+        sync();
+        this.handlers.settingsChanged(s);
+      };
+      sync();
       row.append(lab, inp);
       p.append(row);
     };
@@ -268,6 +284,33 @@ export class UI {
     toggle('face', 'Face & head');
     toggle('body', 'Body movement');
     toggle('showCamera', 'Show camera preview');
+
+    // Reset everything. Asks for a second tap so a stray tap can't wipe your setup.
+    const resetAll = h('button', 'btn reset-all', `${icons.reset}<span>Reset all to defaults</span>`);
+    let armed = 0;
+    resetAll.onclick = () => {
+      if (!armed) {
+        resetAll.classList.add('armed');
+        resetAll.lastElementChild!.textContent = 'Tap again to reset everything';
+        armed = window.setTimeout(() => {
+          armed = 0;
+          resetAll.classList.remove('armed');
+          resetAll.lastElementChild!.textContent = 'Reset all to defaults';
+        }, 3000);
+        return;
+      }
+      clearTimeout(armed);
+      armed = 0;
+      Object.assign(s, DEFAULT_SETTINGS);
+      this.handlers.settingsChanged(s);
+      this.setAuto(s.autoScenes);
+      const scroll = p.scrollTop;
+      p.replaceChildren();
+      this.buildPanel();
+      p.scrollTop = scroll;
+      this.toast('Settings reset to defaults', false, 1600);
+    };
+    p.append(resetAll);
   }
 
   private modalShell(cls = '') {

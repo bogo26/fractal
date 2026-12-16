@@ -185,6 +185,18 @@ body.idle { cursor: none; }
 .row { display: flex; flex-direction: column; gap: 6px; }
 .row label { display: flex; justify-content: space-between; font-size: 13px; }
 .row label span:last-child { color: var(--muted); font-variant-numeric: tabular-nums; }
+.row .lname { display: inline-flex; align-items: center; gap: 6px; }
+.reset {
+  width: 22px; height: 22px; border-radius: 6px;
+  display: none; place-items: center;
+  color: var(--accent-2);
+}
+.reset.show { display: inline-grid; }
+.reset:hover { background: rgba(255, 255, 255, 0.1); }
+.reset svg { width: 13px; height: 13px; }
+.reset-all { justify-content: center; margin-top: 4px; border: 1px solid var(--line); color: var(--text); }
+.reset-all.armed { background: rgba(255, 110, 110, 0.18); border-color: rgba(255, 110, 110, 0.6); }
+@media (pointer: coarse) { .reset { width: 32px; height: 32px; } .reset-all { height: 44px; } }
 input[type='range'] {
   -webkit-appearance: none;
   appearance: none;
