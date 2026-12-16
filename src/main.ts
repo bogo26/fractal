@@ -168,6 +168,7 @@ class App {
     this.sceneMix = 0;
     this.lastSceneChange = this.clock;
     // Each scene frames itself, so start from a clean view.
+    this.controls.stopGlide();
     this.controls.target.zoom = 1;
     this.controls.target.panX = 0;
     this.controls.target.panY = 0;
@@ -213,6 +214,8 @@ class App {
         v.panX = 0;
         v.panY = 0;
         dv.zoom = v.zoom;
+        // While the autopilot dives, its drifting sculpt fades out so dive targets stay put.
+        const idleFade = idle ? clamp(1 - Math.log10(Math.max(1, v.zoom)) / 2, 0, 1) : 1;
         if (dv.julia) {
           // The Julia constant drifts at shallow zoom and freezes as you dive, so deep detail holds still.
           const freeze = clamp(1 - Math.log10(Math.max(1, v.zoom)) / 3, 0, 1);
@@ -221,8 +224,15 @@ class App {
           this.juliaT += (goal - this.juliaT) * Math.min(1, dt * 3) * freeze;
           const t = this.juliaT;
           const wobble = 1 + freeze * (0.012 * Math.sin(this.time * 0.7) + 0.02 * mid);
-          dv.juliaX = (0.5 * Math.cos(t) - 0.25 * Math.cos(2 * t)) * wobble;
-          dv.juliaY = (0.5 * Math.sin(t) - 0.25 * Math.sin(2 * t)) * wobble;
+          // The open hand bends the constant: strongly near the top, finely (in step with the view) deeper down.
+          const reach = idleFade * 0.2 * Math.min(1, Math.pow(Math.max(1, v.zoom), -0.8)) * clamp((8 - Math.log10(Math.max(1, v.zoom))) / 1.5, 0, 1);
+          dv.juliaX = (0.5 * Math.cos(t) - 0.25 * Math.cos(2 * t)) * wobble + v.shapeX * reach;
+          dv.juliaY = (0.5 * Math.sin(t) - 0.25 * Math.sin(2 * t)) * wobble + v.shapeY * reach;
+        } else {
+          // Mandelbrot: move the starting point, which bends the whole set (fades out as you dive).
+          const reach = idleFade * 0.45 * clamp(1 - Math.log10(Math.max(1, v.zoom)) / 2.5, 0, 1);
+          dv.z0x = v.shapeX * reach;
+          dv.z0y = v.shapeY * reach;
         }
         this.autoDive(dt, idle, dv);
         const aspect = Math.max(this.canvas.width, this.canvas.height) / Math.max(1, Math.min(this.canvas.width, this.canvas.height));
@@ -350,6 +360,7 @@ class App {
     this.audio.setSmoothing(s.audioSmoothing);
     this.camera.setSmoothing(s.cameraSmoothing);
     this.camera.gestureSpeed = s.gestureSpeed;
+    this.controls.flow = s.flow;
     this.camera.options = { hands: s.hands, face: s.face, body: s.body };
     this.ui.setCamera(this.camera.running, s.showCamera);
     if (s.quality !== 'auto') {
@@ -457,7 +468,17 @@ class App {
       const cur = { x: e.clientX, y: e.clientY };
       if (this.pointers.size === 1) {
         const unit = Math.min(c.clientWidth, c.clientHeight);
-        this.controls.panBy(-(cur.x - prev.x) / unit, (cur.y - prev.y) / unit);
+        const dx = (cur.x - prev.x) / unit, dy = (cur.y - prev.y) / unit;
+        if (e.shiftKey) {
+          // Shift + drag sculpts the structure, like moving an open hand.
+          const t = this.controls.target;
+          t.shapeX = clamp(t.shapeX + dx * 2.5, -1, 1);
+          t.shapeY = clamp(t.shapeY - dy * 2.5, -1, 1);
+        } else {
+          this.controls.panBy(-dx, dy);
+        }
+        // Dragging also stirs the picture where the pointer is.
+        this.camera.pointerStir((cur.x - c.clientWidth / 2) / unit, -(cur.y - c.clientHeight / 2) / unit, this.clock);
       }
       this.pointers.set(e.pointerId, cur);
       if (this.pointers.size === 2) {
@@ -472,7 +493,7 @@ class App {
           let da = ang - this.pinch.a;
           if (da > Math.PI) da -= 2 * Math.PI;
           if (da < -Math.PI) da += 2 * Math.PI;
-          this.controls.target.rot -= da;
+          this.controls.rotateBy(-da);
         }
         this.pinch = { d, a: ang };
       }
@@ -488,11 +509,18 @@ class App {
       'wheel',
       (e) => {
         e.preventDefault();
+        if (e.shiftKey) {
+          // Shift + wheel: spread / close the structure, like fanning your fingers.
+          const t = this.controls.target;
+          t.shapeZ = clamp(t.shapeZ - (e.deltaY || e.deltaX) * 0.002, -1, 1);
+          this.touch();
+          return;
+        }
         // Zoom towards the cursor, so you can aim at a detail and wheel into it.
         const unit = Math.min(c.clientWidth, c.clientHeight);
         const sx = (e.clientX - c.clientWidth / 2) / unit;
         const sy = -(e.clientY - c.clientHeight / 2) / unit;
-        this.controls.zoomAt(Math.exp(-e.deltaY * 0.0015), sx, sy);
+        this.controls.zoomAt(Math.exp(-e.deltaY * 0.0015), sx, sy, false);
         this.touch();
       },
       { passive: false },
@@ -507,8 +535,8 @@ class App {
       if (k >= '1' && k <= String(SCENES.length)) this.selectScene(Number(k) - 1, 'key');
       else if (k === 'ArrowRight' || k === ' ') this.selectScene((this.scene + 1) % SCENES.length, 'key');
       else if (k === 'ArrowLeft') this.selectScene((this.scene + SCENES.length - 1) % SCENES.length, 'key');
-      else if (k === 'ArrowUp') ctl.zoomBy(1.25);
-      else if (k === 'ArrowDown') ctl.zoomBy(0.8);
+      else if (k === 'ArrowUp') ctl.zoomBy(1.25, false);
+      else if (k === 'ArrowDown') ctl.zoomBy(0.8, false);
       else if (k === 'q' || k === 'Q') ctl.target.rot += 0.2;
       else if (k === 'e' || k === 'E') ctl.target.rot -= 0.2;
       else if (k === '[') ctl.target.morph = clamp(ctl.target.morph - 0.05, 0, 1);
@@ -544,6 +572,7 @@ class App {
 
     const a = this.audio.update(dt, this.clock);
     this.camera.update(dt, this.clock);
+    this.camera.stepStir(dt, this.clock);
     if (this.camera.running) {
       this.camera.drawOverlay(this.ui.camCanvas);
       this.ui.setCameraStatus(this.camera.status || (this.camera.lastHands.length ? '' : 'Show your hands'));
@@ -560,6 +589,12 @@ class App {
     if (idle) {
       ctl.target.morph = 0.5 + 0.42 * Math.sin(this.clock * 0.023 + 1.3);
       ctl.target.rot += dt * 0.01;
+      // The structure keeps flowing on its own: slow, never-repeating sculpt drift.
+      const c = this.clock;
+      ctl.target.shapeX = 0.5 * Math.sin(c * 0.051 + 0.3) + 0.2 * Math.sin(c * 0.127 + 2.0);
+      ctl.target.shapeY = 0.5 * Math.sin(c * 0.043 + 2.1) + 0.2 * Math.sin(c * 0.109 + 0.7);
+      ctl.target.shapeZ = 0.45 * Math.sin(c * 0.037 + 4.0) + 0.2 * Math.sin(c * 0.093 + 1.1);
+      ctl.target.shapeW = 0.3 + 0.3 * Math.sin(c * 0.029 + 5.2);
     }
 
     const energy = clamp(Math.max(a.level * 0.75 + a.bass * 0.35, ctl.motionEnergy) + this.hype * 0.5, 0, 1.4);
@@ -583,6 +618,7 @@ class App {
     this.autoQuality(dt);
 
     const v = ctl.value;
+    const st = this.camera.stir;
     const pal = this.currentPalette();
     const beat = Math.min(1, a.beat + this.hype * 0.6);
     this.renderer.render({
@@ -593,6 +629,10 @@ class App {
       feedback: Math.pow(this.settings.trails, dt * 60),
       bloom: this.settings.bloom,
       exposure: 1.0,
+      flow: this.settings.flow,
+      vivid: this.settings.vivid,
+      stir: [st.x, st.y, st.vx * dt, st.vy * dt],
+      stirAmt: st.amt,
       sceneUniforms,
       uniforms: {
         uTime: this.time,
@@ -613,6 +653,10 @@ class App {
         uPalB: pal.b,
         uPalC: pal.c,
         uPalD: pal.d,
+        uShape: [v.shapeX, v.shapeY, v.shapeZ, v.shapeW],
+        uStir: [st.x, st.y, st.vx, st.vy],
+        uStirAmt: st.amt,
+        uFlow: this.settings.flow,
       },
     });
     if (this.debug.enabled) {

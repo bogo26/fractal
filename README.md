@@ -4,6 +4,8 @@ Endless fractals in the browser that dance to your music and follow your hands, 
 
 - **9 GPU fractal scenes**: Julia Bloom (deep zoom), Mandelbulb (3D), Kaleido Tunnel, Apollonian Cathedral, Neon Forest (a recursive tree over a lake), Burning Armada (the Burning Ship fractal on fire), Hyperbolic Escher (a {7,3} Poincaré-disk tiling gliding through hyperbolic space) Mandelbox (3D) and Deep Dive (the Mandelbrot set with endless zoom), with smooth crossfades, trails, bloom and 7 colour palettes.
 - **Deep zoom**: Deep Dive and Julia Bloom use perturbation rendering (a high-precision BigInt reference orbit on the CPU, float deltas on the GPU) so you can zoom to about 10^30. Left alone, Deep Dive auto-dives into spirals at Misiurewicz points and moves on to the next one; Julia Bloom dives toward its repelling fixed point.
+- **Sculpting**: an open hand reshapes each fractal's structure, not just the view: Julia constant and Mandelbrot start point, Mandelbulb power and twist, kaleidoscope folds, tree branching, Burning Ship folds (into its Celtic cousin), hyperbolic tiles from {7,3} to {10,3}, Mandelbox radii and fold. Left alone, the structure keeps drifting.
+- **Flow and colour** (Settings): *Liquid flow* sets how trails curl and drift, how much the picture ripples, and how long flicks glide; *Colour richness* boosts saturation. Deep scenes add relief lighting and stripe detail; 3D scenes colour by orbit traps.
 - **Music reactive**: listens to another browser tab (e.g. the Spotify web player), the microphone, or an audio file. Bass, mids, highs and beats drive zoom, shape, colour and glow; tempo is estimated live.
 - **Camera control**: MediaPipe hand, face and pose tracking, entirely on your device.
 - **Spotify extras** (optional): now playing, play / skip, and a palette taken from the album art.
@@ -31,7 +33,9 @@ Open the printed URL in **Chrome or Edge** (tab-audio capture is Chromium-only).
 | Gesture | Does |
 | --- | --- |
 | Point a finger | Fly that way (further from centre = faster) |
-| Open palm | Push toward the camera to zoom in, pull back to zoom out, twist to rotate |
+| Open palm | Sculpt: move it, fan or close your fingers, bend them into a claw, and the fractal's structure reshapes |
+| Palm push / pull / twist | Zoom in, zoom out, rotate |
+| Move any hand | Stirs the picture and its trails like paint |
 | Pinch + move | Grab and drag the fractal |
 | Three fingers | Left/right morphs the shape, up/down shifts colour |
 | Two hands | Spread to zoom, tilt like a steering wheel to rotate |
@@ -43,9 +47,9 @@ Open the printed URL in **Chrome or Edge** (tab-audio capture is Chromium-only).
 | Move / dance | Adds energy and speed |
 | Both hands above head | Hype burst |
 
-One hand is enough to pan, zoom and rotate. *Gesture speed* in Settings scales how far gestures move the view.
+One hand is enough to pan, zoom, rotate and sculpt. Flicks keep gliding (momentum). *Gesture speed* in Settings scales how far gestures move the view.
 
-Keyboard: `1`–`9` / `←` `→` scenes, `P` palette, drag / wheel / `↑` `↓` pan and zoom, `Q` `E` rotate, `[` `]` morph, `T` tap a beat, `A` auto scenes, `C` camera, `R` reset, `H` hide UI, `F` fullscreen, `D` debug, `?` help.
+Keyboard: `1`–`9` / `←` `→` scenes, `Shift`+drag sculpt, `Shift`+wheel spread, `P` palette, drag / wheel / `↑` `↓` pan and zoom, `Q` `E` rotate, `[` `]` morph, `T` tap a beat, `A` auto scenes, `C` camera, `R` reset, `H` hide UI, `F` fullscreen, `D` debug, `?` help.
 
 Touch: drag to pan, pinch to zoom, twist to rotate, tap the scene number to go to the next scene.
 

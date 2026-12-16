@@ -51,11 +51,29 @@ interface HandState {
   /** Hand roll angle (radians), for twist-to-rotate. */
   roll: number;
   fingers: [boolean, boolean, boolean, boolean]; // index, middle, ring, pinky
+  /** Finger fan: -1 fingers together, 0 relaxed, 1 spread wide. */
+  spread: number;
+  /** How bent the fingers are while the hand is still open: 0 flat, 1 clawed. */
+  claw: number;
   gesture: Gesture;
 }
 
-function readHand(lm: NormalizedLandmark[]): HandState {
+/** aspect = video width / height, so angles measured in normalised coordinates are true angles. */
+function readHand(lm: NormalizedLandmark[], aspect = 4 / 3): HandState {
   const m = (p: NormalizedLandmark): Pt => ({ x: 1 - p.x, y: p.y });
+  const v3 = (a: number, b: number) => [(lm[b].x - lm[a].x) * aspect, lm[b].y - lm[a].y, (lm[b].z - lm[a].z) * aspect];
+  const len3 = (v: number[]) => Math.hypot(v[0], v[1], v[2]) + 1e-9;
+  // Fan angle between the index and pinky fingers.
+  const fi = v3(5, 8), fp = v3(17, 20);
+  const fan = Math.acos(clamp((fi[0] * fp[0] + fi[1] * fp[1] + fi[2] * fp[2]) / (len3(fi) * len3(fp)), -1, 1));
+  const spread = clamp((fan - 0.5) / 0.4, -1, 1);
+  // Straightness: knuckle-to-tip distance over the length along the finger's joints.
+  let straight = 0;
+  for (const [mcp, pip, dip, tipI] of [[5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20]]) {
+    const along = len3(v3(mcp, pip)) + len3(v3(pip, dip)) + len3(v3(dip, tipI));
+    straight += len3(v3(mcp, tipI)) / along / 4;
+  }
+  const claw = clamp((0.96 - straight) / 0.2, 0, 1);
   const size = dist(lm[0], lm[9]) + 1e-6;
   const ext = (tip: number, pip: number) => dist(lm[tip], lm[0]) > dist(lm[pip], lm[0]) * 1.12;
   const fingers: HandState['fingers'] = [ext(8, 6), ext(12, 10), ext(16, 14), ext(20, 18)];
@@ -74,7 +92,7 @@ function readHand(lm: NormalizedLandmark[]): HandState {
   const pp = { x: 1 - (lm[4].x + lm[8].x) / 2, y: (lm[4].y + lm[8].y) / 2 };
   const w = m(lm[0]), k = m(lm[9]);
   const roll = Math.atan2(k.x - w.x, w.y - k.y); // 0 = fingers straight up
-  return { palm: m(lm[9]), pinch: gesture === 'pinch', pinchPoint: pp, tip: m(lm[8]), size, roll, fingers, gesture };
+  return { palm: m(lm[9]), pinch: gesture === 'pinch', pinchPoint: pp, tip: m(lm[8]), size, roll, fingers, spread, claw, gesture };
 }
 
 /** One hand followed across frames: smoothed positions plus a debounced gesture. */
@@ -84,6 +102,8 @@ class HandTrack {
   tip = new OneEuro2();
   size = new OneEuro();
   roll = new OneEuro();
+  spread = new OneEuro();
+  claw = new OneEuro();
   last: Pt;
   seen = 0;
   stable: Gesture;
@@ -98,7 +118,7 @@ class HandTrack {
 
   setStrength(s: number) {
     [this.palm, this.pinch, this.tip].forEach((f) => f.setStrength(s));
-    [this.size, this.roll].forEach((f) => f.setStrength(s));
+    [this.size, this.roll, this.spread, this.claw].forEach((f) => f.setStrength(s));
   }
 
   update(h: HandState, t: number): HandState {
@@ -122,6 +142,8 @@ class HandTrack {
       tip: this.tip.filter(h.tip, t),
       size: this.size.filter(h.size, t),
       roll: this.roll.filter(h.roll, t),
+      spread: this.spread.filter(h.spread, t),
+      claw: this.claw.filter(h.claw, t),
     };
   }
 }
@@ -131,8 +153,10 @@ class HandTrack {
  *
  * One hand (full navigation):
  *   point (index finger) = steer: the view flies towards your fingertip, faster further out;
- *   open palm = push towards the camera to zoom in (towards where your palm is), pull back to
- *               zoom out, twist like a knob to rotate;
+ *   open palm = sculpt: move it around, spread or close your fingers, bend them into a claw,
+ *               and the fractal's structure reshapes (each scene maps these its own way);
+ *               push towards the camera to zoom in, pull back to zoom out, twist to rotate;
+ *   any hand = stirs the picture: moving it drags the fractal and its trails like paint;
  *   pinch + move = grab and drag precisely;
  *   three fingers = left/right morphs the shape, up/down shifts colour;
  *   hold a fist = next fractal; hold a peace sign = next palette; hold a thumbs-up = autopilot.
@@ -177,6 +201,13 @@ export class CameraController {
   private lastDetectT = 0;
   // One-hand gesture anchors (set when a gesture starts).
   private openRef: { size: number; roll: number; rot: number } | null = null;
+  /**
+   * Stir: where the main hand is (screen units from the centre, y up) and how fast it moves.
+   * Shaders drag the fractal and the trails along with it, like a hand through paint.
+   */
+  stir = { x: 0, y: 0, vx: 0, vy: 0, amt: 0 };
+  private stirPrev: { x: number; y: number; t: number } | null = null;
+  private stirSeen = -1;
   private tiltX = new OneEuro();
   private tiltY = new OneEuro();
   private jawF = new OneEuro();
@@ -293,7 +324,8 @@ export class CameraController {
       const t = ts / 1000;
       const hdt = clamp(t - this.lastDetectT, 0.001, 0.1);
       this.lastDetectT = t;
-      const hands = this.smoothHands(r.landmarks.map(readHand), t);
+      const aspect = this.video.videoWidth / Math.max(1, this.video.videoHeight) || 4 / 3;
+      const hands = this.smoothHands(r.landmarks.map((lm) => readHand(lm, aspect)), t);
       this.lastGestures = hands.map((h) => h.gesture);
       this.applyHands(hands, now, hdt);
     } else {
@@ -332,6 +364,7 @@ export class CameraController {
   applyHands(hands: HandState[], now: number, dt = 1 / 30) {
     const c = this.controls;
     const speed = this.gestureSpeed;
+    this.trackStir(hands, now);
     if (hands.length >= 2) {
       // Two hands: steering wheel. Distance = zoom (towards the midpoint), angle = rotation.
       const [a, b] = hands[0].palm.x < hands[1].palm.x ? [hands[0], hands[1]] : [hands[1], hands[0]];
@@ -344,7 +377,7 @@ export class CameraController {
         const want = this.twoHandStart.zoom * Math.pow(ratio, 2.2 * speed);
         const [sx, sy] = this.toScreen({ x: (a.palm.x + b.palm.x) / 2, y: (a.palm.y + b.palm.y) / 2 });
         c.zoomAt(want / c.target.zoom, sx, sy);
-        c.target.rot = this.twoHandStart.rot - (ang - this.twoHandStart.a);
+        c.rotateTo(this.twoHandStart.rot - (ang - this.twoHandStart.a));
       }
       this.dragFrom = null;
       this.openRef = null;
@@ -390,8 +423,12 @@ export class CameraController {
       this.events.navigate();
     }
 
-    // Open palm: push / pull to zoom (towards the palm), twist to rotate.
+    // Open palm: sculpt the fractal (position, finger spread, claw), push / pull to zoom, twist to rotate.
     if (h.gesture === 'open') {
+      c.target.shapeX = clamp((h.palm.x - 0.5) * 2.6, -1, 1);
+      c.target.shapeY = clamp((0.5 - h.palm.y) * 2.6, -1, 1);
+      c.target.shapeZ = h.spread;
+      c.target.shapeW = h.claw;
       if (!this.openRef) this.openRef = { size: h.size, roll: h.roll, rot: c.target.rot };
       const rel = Math.log(h.size / this.openRef.size); // >0 closer, <0 further
       const dead = 0.07;
@@ -403,8 +440,8 @@ export class CameraController {
       let twist = h.roll - this.openRef.roll;
       if (Math.abs(twist) < 0.1) twist = 0;
       else twist -= Math.sign(twist) * 0.1;
-      c.target.rot = this.openRef.rot - twist * 1.2;
-      this.status = push > 0 ? 'Palm: zooming in' : push < 0 ? 'Palm: zooming out' : 'Palm: push / pull to zoom, twist to rotate';
+      c.rotateTo(this.openRef.rot - twist * 1.2);
+      this.status = push > 0 ? 'Palm: zooming in' : push < 0 ? 'Palm: zooming out' : 'Palm: sculpting (move, spread, claw)';
       this.events.navigate();
     } else {
       this.openRef = null;
@@ -420,6 +457,50 @@ export class CameraController {
     if (h.gesture === 'thumbs') this.status = `Thumbs up: hold for autopilot ${this.holdPct(now)}`;
     const holdable = h.gesture === 'fist' || h.gesture === 'peace' || h.gesture === 'thumbs';
     this.trackHold(holdable ? h.gesture : null, now);
+  }
+
+  private trackStir(hands: HandState[], now: number) {
+    if (!hands.length) {
+      this.stirPrev = null;
+      return;
+    }
+    const h = hands[0];
+    const p = h.gesture === 'pinch' ? h.pinchPoint : h.gesture === 'point' ? h.tip : h.palm;
+    const [x, y] = this.toScreen(p);
+    this.stirTo(x, y, now);
+  }
+
+  /** Stir from a mouse or finger drag (screen units from the centre, y up). */
+  pointerStir(x: number, y: number, now: number) {
+    if (this.stirPrev && now - this.stirPrev.t > 0.2) this.stirPrev = null;
+    this.stirTo(x, y, now);
+  }
+
+  private stirTo(x: number, y: number, now: number) {
+    const st = this.stir;
+    if (this.stirPrev) {
+      const dt = clamp(now - this.stirPrev.t, 1 / 120, 0.2);
+      const vx = clamp((x - this.stirPrev.x) / dt, -4, 4);
+      const vy = clamp((y - this.stirPrev.y) / dt, -4, 4);
+      st.vx += (vx - st.vx) * 0.5;
+      st.vy += (vy - st.vy) * 0.5;
+    }
+    st.x = x;
+    st.y = y;
+    this.stirPrev = { x, y, t: now };
+    this.stirSeen = now;
+  }
+
+  /** Per screen frame: the stir fades in while a hand is seen and calms down when it stops. */
+  stepStir(dt: number, now: number) {
+    const st = this.stir;
+    const present = now - this.stirSeen < 0.3;
+    st.amt += ((present ? 1 : 0) - st.amt) * (1 - Math.exp(-dt * (present ? 4 : 1.5)));
+    if (now - this.stirSeen > 0.08) {
+      const k = Math.exp(-dt * 6);
+      st.vx *= k;
+      st.vy *= k;
+    }
   }
 
   private holdPct(now: number) {

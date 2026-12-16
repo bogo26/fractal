@@ -192,6 +192,9 @@ export class DeepView {
   // Julia constant (unused for Mandelbrot).
   juliaX = 0;
   juliaY = 0;
+  // Mandelbrot starting point (normally 0; the sculpt bends the set by moving it).
+  z0x = 0;
+  z0y = 0;
 
   constructor(
     readonly julia: boolean,
@@ -231,7 +234,7 @@ export class DeepView {
       const cx = toNum(this.cx), cy = toNum(this.cy);
       this.orbit = this.julia
         ? referenceOrbitDouble(cx, cy, this.juliaX, this.juliaY, maxIter)
-        : referenceOrbitDouble(0, 0, cx, cy, maxIter);
+        : referenceOrbitDouble(this.z0x, this.z0y, cx, cy, maxIter);
       this.refX = this.cx;
       this.refY = this.cy;
       this.refZoom = zoom;
@@ -254,7 +257,7 @@ export class DeepView {
     const jx = toBig(this.juliaX), jy = toBig(this.juliaY);
     this.orbit = this.julia
       ? referenceOrbit(this.cx, this.cy, jx, jy, maxIter)
-      : referenceOrbit(0n, 0n, this.cx, this.cy, maxIter);
+      : referenceOrbit(toBig(this.z0x), toBig(this.z0y), this.cx, this.cy, maxIter);
     this.refX = this.cx;
     this.refY = this.cy;
     this.refZoom = zoom;

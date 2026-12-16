@@ -31,6 +31,11 @@ export interface FrameInput {
   feedback: number;
   bloom: number;
   exposure: number;
+  flow: number;
+  vivid: number;
+  /** Hand stir for the trails: position and movement this frame, in screen units. */
+  stir: [number, number, number, number];
+  stirAmt: number;
 }
 
 /**
@@ -246,6 +251,9 @@ export class Renderer {
       uFeedback: f.feedback,
       uBeat: f.uniforms.uBeat as number,
       uTime: f.uniforms.uTime as number,
+      uFlow: f.flow,
+      uStir: f.stir,
+      uStirAmt: f.stirAmt,
     });
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindTexture(gl.TEXTURE_2D, next.tex);
@@ -264,6 +272,7 @@ export class Renderer {
       uTime: f.uniforms.uTime as number,
       uBloom: this.hdr ? f.bloom : 0,
       uExposure: f.exposure,
+      uVivid: f.vivid,
     });
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }

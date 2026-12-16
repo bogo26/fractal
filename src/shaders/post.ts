@@ -19,6 +19,9 @@ uniform float uMix;
 uniform float uFeedback;  // 0..1 trail strength
 uniform float uBeat;
 uniform float uTime;
+uniform float uFlow;      // 0..1 liquid flow
+uniform vec4  uStir;      // hand: xy position (screen units), zw movement this frame (screen units)
+uniform float uStirAmt;
 out vec4 outColor;
 
 void main() {
@@ -30,13 +33,24 @@ void main() {
   float m = smoothstep(0.0, 1.0, clamp(uMix * 1.4 - r * 0.4, 0.0, 1.0));
   vec3 col = mix(a, b, m);
 
-  // Trails: sample the previous frame slightly zoomed in and rotated.
+  // Trails: sample the previous frame slightly zoomed in and rotated...
   vec2 c = uv - 0.5;
   float zoom = 0.992 - 0.01 * uBeat;
   float ang = 0.002 * sin(uTime * 0.2);
   c = mat2(cos(ang), -sin(ang), sin(ang), cos(ang)) * c * zoom;
+  // ...carried along a slowly turning liquid flow field, so trails curl like smoke.
+  float unit = min(uRes.x, uRes.y);
+  vec2 s = (gl_FragCoord.xy - 0.5 * uRes) / unit;
+  vec2 q = s * 2.2;
+  vec2 flow = vec2(sin(q.y * 1.7 + uTime * 0.31) + 0.5 * sin(q.y * 3.3 - q.x * 1.1 - uTime * 0.23),
+                   sin(q.x * 1.9 - uTime * 0.27) + 0.5 * sin(q.x * 2.9 + q.y * 1.3 + uTime * 0.19));
+  c -= flow * 0.0022 * uFlow * unit / uRes;
+  // The hand pushes the trails along with it.
+  vec2 d = s - uStir.xy;
+  float f = exp(-dot(d, d) * 5.0) * uStirAmt;
+  c -= uStir.zw * f * 0.9 * unit / uRes;
   vec3 prev = texture(uPrev, c + 0.5).rgb;
-  col = max(col, prev * uFeedback * 0.96);
+  col = max(col, prev * uFeedback * (0.94 + 0.04 * uFlow));
   outColor = vec4(col, 1.0);
 }
 `;
@@ -51,6 +65,7 @@ uniform float uHigh;
 uniform float uTime;
 uniform float uBloom;
 uniform float uExposure;
+uniform float uVivid;     // 0..1 saturation boost
 out vec4 outColor;
 
 vec3 aces(vec3 x) {
@@ -81,8 +96,13 @@ void main() {
   bloom = max(bloom - 0.25, 0.0);
   col += bloom * uBloom * (0.6 + 0.6 * uBeat);
 
+  // Saturate before tone mapping (which washes out bright colours) and a touch after.
+  float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  col = max(mix(vec3(luma), col, 1.0 + 0.55 * uVivid), 0.0);
   col = aces(col * uExposure * (1.0 + 0.15 * uBeat));
   col = pow(col, vec3(1.0 / 1.1));
+  luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  col = clamp(mix(vec3(luma), col, 1.0 + 0.25 * uVivid), 0.0, 1.0);
 
   float vig = smoothstep(0.95, 0.25, length(c * vec2(1.0, uRes.y / uRes.x) * 1.25));
   col *= mix(0.55, 1.0, vig);

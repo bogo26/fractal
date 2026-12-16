@@ -25,6 +25,8 @@ struct Deep {
   float de;     // distance estimate in screen units
   float trap;   // orbit trap: distance to a ring
   float trapL;  // orbit trap: distance to a wavy line
+  float stripe; // stripe colouring (0..1), smooth across iteration bands
+  vec2 nrm;     // direction of z / dz: a surface normal for fake 3D lighting
   bool inside;
 };
 
@@ -48,6 +50,7 @@ Deep iterate(vec2 uv) {
   r.trap = 1e9;
   r.trapL = 1e9;
   r.inside = true;
+  float st = 0.5, stPrev = 0.5;
   int maxI = int(uMaxIter);
   for (int i = 0; i < 6000; i++) {
     if (i >= maxI) break;
@@ -60,6 +63,10 @@ Deep iterate(vec2 uv) {
     r.n += 1.0;
     r.trap = min(r.trap, abs(length(z - ringC) - ringR));
     r.trapL = min(r.trapL, abs(z.y + 0.3 * sin(z.x * 2.0 + uTime * 0.3)));
+    // Stripe average (recent iterations weigh most, so it keeps detail at any depth).
+    vec2 u = z * inversesqrt(max(r.r2, 1e-30));
+    stPrev = st;
+    st = mix(st, 0.5 + 0.5 * cmul(cmul(u, u), u).y, 0.3);
     if (r.r2 > 1e4) { r.inside = false; break; }
     // Rebase when the reference stops being useful (Zhuoran's method).
     if (r.r2 < dot(dz, dz) || m >= uRefLen - 1.0) {
@@ -69,12 +76,27 @@ Deep iterate(vec2 uv) {
   }
   float rz = sqrt(r.r2);
   r.de = rz * log(max(rz, 1.0001)) / max(length(der), 1e-30);
+  float fr = clamp(1.0 + log2(log(1e4) / max(log(r.r2), 1e-3)), 0.0, 1.0);
+  r.stripe = mix(stPrev, st, fr);
+  r.nrm = normalize(cmul(z, vec2(der.x, -der.y)) + 1e-30);
   return r;
+}
+
+// Fake 3D relief from the normal: light swings slowly around the set.
+float relief(vec2 n) {
+  float la = 0.8 + uTime * 0.05;
+  float h2 = 1.4;
+  return clamp((dot(n, vec2(cos(la), sin(la))) + h2) / (1.0 + h2), 0.0, 1.0);
 }
 
 vec2 deepUV() {
   vec2 uv = screenUV();
   uv *= 1.0 + 0.2 * dot(uv, uTilt);
+  // Sculpt that works at any depth: claw twirls the centre into a vortex,
+  // spreading the fingers swells it like a lens, closing them pinches it.
+  float r2 = dot(uv, uv);
+  uv = rot2(uShape.w * 1.7 * exp(-r2 * 3.0)) * uv;
+  uv *= 1.0 - 0.32 * uShape.z * exp(-r2 * 4.0);
   return rot2(uRot) * uv;
 }
 `;
@@ -94,8 +116,13 @@ void main() {
     float band = log2(max(sn, 1.0)) * 0.55;
     edge = exp(-r.de / (px * 3.0));
     float near = exp(-r.de / (px * 40.0));
-    col = pal(band + uTime * 0.015) * (0.04 + 0.7 * near + 0.9 * edge);
-    col *= 0.7 + 0.3 * cos(sn * 0.35 - uTime * (0.6 + 2.0 * uMid));
+    float lam = relief(r.nrm);
+    vec3 base = pal(band + 0.22 * r.stripe + uTime * 0.015);
+    col = base * (0.05 + 0.7 * near + 0.9 * edge) * (0.35 + 0.9 * lam);
+    // A second hue rides on the stripes, so the bands carry fine filigree.
+    col += pal(band + 0.45 + uTime * 0.01) * smoothstep(0.55, 0.95, r.stripe) * near * 0.35;
+    col += pal(band + 0.6) * pow(lam, 14.0) * near * 0.35;
+    col *= 0.75 + 0.25 * cos(sn * 0.35 - uTime * (0.6 + 2.0 * uMid));
   }
   float glow = exp(-r.trap * (16.0 - 6.0 * uIntensity)) * (0.15 + 0.85 * edge);
   col += pal(r.trap * 3.0 + 0.3 + uHigh * 0.5) * glow * (0.45 + 0.8 * uIntensity + 0.8 * uBeat);
@@ -119,7 +146,10 @@ void main() {
     float d = r.de / px;
     float edge = exp(-d * 0.45);
     float halo = exp(-d * 0.04);
-    vec3 base = pal(band) * (0.05 + 0.35 * halo);
+    float lam = relief(r.nrm);
+    vec3 base = pal(band + 0.2 * r.stripe) * (0.06 + 0.45 * halo) * (0.3 + 0.95 * lam);
+    base += pal(band + 0.5) * smoothstep(0.6, 1.0, r.stripe) * halo * 0.18;
+    base += pal(band + 0.3) * pow(lam, 16.0) * halo * 0.3;
     col = base + pal(band + 0.15) * edge * (0.9 + 0.7 * uIntensity + 0.9 * uBeat);
     // Slow colour flow along the bands with the music.
     col *= 0.9 + 0.1 * sin(log2(max(sn, 1.0)) * 6.0 - uTime * (1.0 + 2.5 * uMid));

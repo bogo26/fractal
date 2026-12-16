@@ -20,6 +20,14 @@ uniform float uHigh;
 uniform float uLevel;
 uniform float uBeat;      // 1 on a beat, decays to 0
 
+// Sculpt (open hand): x, y = palm position (-1..1), z = finger spread (-1..1), w = claw (0..1).
+// Every scene maps these onto its own structure.
+uniform vec4  uShape;
+// Stir: xy = hand position (screen units), zw = hand velocity (screen units / s).
+uniform vec4  uStir;
+uniform float uStirAmt;   // 0..1, fades in while a hand is visible
+uniform float uFlow;      // 0..1 liquid flow setting
+
 uniform vec3 uPalA;
 uniform vec3 uPalB;
 uniform vec3 uPalC;
@@ -44,9 +52,29 @@ float unitPx() {
   return min(uRes.x, uRes.y);
 }
 
-vec2 screenUV() {
-  return (gl_FragCoord.xy - 0.5 * uRes) / unitPx();
+// The hand drags the space around it like paint, and the whole picture ripples
+// gently like liquid (more with the bass). Every scene samples through this.
+vec2 flowWarp(vec2 uv) {
+  vec2 d = uv - uStir.xy;
+  float f = exp(-dot(d, d) * 5.0) * uStirAmt;
+  vec2 v = uStir.zw;
+  // Drag along the motion, plus a swirl whose direction follows which side the hand passes.
+  float sw = clamp(d.x * v.y - d.y * v.x, -1.5, 1.5);
+  d = rot2(sw * 1.2 * f) * d;
+  d -= v * 0.09 * f;
+  uv = uStir.xy + d;
+  float a = uFlow * (0.006 + 0.012 * uBass);
+  uv += a * vec2(sin(uv.y * 4.3 + uTime * 0.71) + 0.5 * sin(uv.y * 9.1 - uTime * 1.13),
+                 sin(uv.x * 3.7 - uTime * 0.63) + 0.5 * sin(uv.x * 8.3 + uTime * 0.97));
+  return uv;
 }
+
+vec2 screenUV() {
+  return flowWarp((gl_FragCoord.xy - 0.5 * uRes) / unitPx());
+}
+
+// Shape helpers: map the sculpt to a range.
+float sh(float v, float lo, float hi) { return mix(lo, hi, 0.5 + 0.5 * v); }
 
 // Cheap hash for dithering / sparkle.
 float hash12(vec2 p) {

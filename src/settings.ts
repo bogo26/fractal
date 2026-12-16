@@ -19,6 +19,10 @@ export interface Settings {
   cameraSmoothing: number;
   /** Multiplier for how far hand gestures move the view. */
   gestureSpeed: number;
+  /** 0..1 liquid flow: trail drift, ripples and momentum. */
+  flow: number;
+  /** 0..1 colour richness (saturation boost). */
+  vivid: number;
 }
 
 const KEY = 'fractal.settings.v1';
@@ -26,7 +30,7 @@ const KEY = 'fractal.settings.v1';
 export const DEFAULT_SETTINGS: Settings = {
   speed: 1,
   reactivity: 1,
-  trails: 0.45,
+  trails: 0.6,
   bloom: 0.7,
   autoScenes: true,
   artPalette: true,
@@ -40,6 +44,8 @@ export const DEFAULT_SETTINGS: Settings = {
   audioSmoothing: 0.55,
   cameraSmoothing: 0.6,
   gestureSpeed: 1,
+  flow: 0.55,
+  vivid: 0.5,
 };
 
 export function loadSettings(): Settings {

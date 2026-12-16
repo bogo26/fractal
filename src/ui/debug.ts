@@ -118,6 +118,10 @@ export class DebugPanel {
       this.sliders.push({ input, out, get, fmt });
     };
     slider('morph', 0, 1, 0.001, () => t.morph, (v) => (t.morph = v));
+    slider('sculpt x', -1, 1, 0.01, () => t.shapeX, (v) => (t.shapeX = v));
+    slider('sculpt y', -1, 1, 0.01, () => t.shapeY, (v) => (t.shapeY = v));
+    slider('spread', -1, 1, 0.01, () => t.shapeZ, (v) => (t.shapeZ = v));
+    slider('claw', 0, 1, 0.01, () => t.shapeW, (v) => (t.shapeW = v));
     slider('intensity', 0, 1.5, 0.01, () => t.intensity, (v) => (t.intensity = v));
     slider('hue', -1, 1, 0.005, () => t.hue, (v) => (t.hue = v));
     slider('log zoom', -1, 6, 0.01, () => Math.log10(t.zoom), (v) => (t.zoom = Math.pow(10, v)));
@@ -223,6 +227,8 @@ export class DebugPanel {
       ['morph', v.morph.toFixed(3)],
       ['intensity', v.intensity.toFixed(2)],
       ['hue', v.hue.toFixed(3)],
+      ['sculpt', `${v.shapeX.toFixed(2)}, ${v.shapeY.toFixed(2)}, ${v.shapeZ.toFixed(2)}, ${v.shapeW.toFixed(2)}`],
+      ['stir', `${c.stir.amt.toFixed(2)} @ ${c.stir.vx.toFixed(2)}, ${c.stir.vy.toFixed(2)}`],
     ]);
 
     // Keep sliders in sync with whatever else is driving the controls, unless being dragged.

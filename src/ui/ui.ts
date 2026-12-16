@@ -208,7 +208,7 @@ export class UI {
     const s = this.settings;
     const p = this.panel;
     p.append(h('h3', '', 'Visuals'));
-    const slider = (key: 'speed' | 'reactivity' | 'trails' | 'bloom' | 'audioSmoothing' | 'cameraSmoothing' | 'gestureSpeed', label: string, min: number, max: number, step: number, fmt: (v: number) => string) => {
+    const slider = (key: 'speed' | 'reactivity' | 'trails' | 'bloom' | 'audioSmoothing' | 'cameraSmoothing' | 'gestureSpeed' | 'flow' | 'vivid', label: string, min: number, max: number, step: number, fmt: (v: number) => string) => {
       const row = h('div', 'row');
       const lab = h('label', '', `<span class="lname">${label}</span><span>${fmt(s[key])}</span>`);
       const reset = h('button', 'reset', icons.reset);
@@ -248,6 +248,8 @@ export class UI {
     slider('audioSmoothing', 'Sound smoothing', 0, 1, 0.01, smoothLabel);
     slider('trails', 'Trails', 0, 0.95, 0.01, pct);
     slider('bloom', 'Glow', 0, 1.6, 0.05, pct);
+    slider('flow', 'Liquid flow', 0, 1, 0.01, pct);
+    slider('vivid', 'Colour richness', 0, 1, 0.01, pct);
 
     const qrow = h('div', 'row');
     qrow.append(h('label', '', '<span>Quality</span><span></span>'));
@@ -344,7 +346,9 @@ export class UI {
       <h4>Hands</h4>
       <div class="help-grid">
         <span class="g">Point a finger</span><span>Fly that way (further from centre = faster)</span>
-        <span class="g">Open palm</span><span>Push toward the camera to zoom in, pull back to zoom out, twist to rotate</span>
+        <span class="g">Open palm</span><span>Sculpt: move it around, fan or close your fingers, bend them into a claw, and the fractal reshapes</span>
+        <span class="g">Palm push / pull</span><span>Zoom in and out; twist it to rotate</span>
+        <span class="g">Move any hand</span><span>Stirs the picture like paint</span>
         <span class="g">Pinch + move</span><span>Grab and drag the fractal</span>
         <span class="g">Three fingers</span><span>Left/right morphs the shape, up/down shifts colour</span>
         <span class="g">Two hands</span><span>Spread to zoom, tilt like a steering wheel to rotate</span>
@@ -369,7 +373,8 @@ export class UI {
       <div class="help-grid">
         <span><kbd>1</kbd>–<kbd>9</kbd> <kbd>←</kbd><kbd>→</kbd></span><span>Pick / cycle fractals</span>
         <span><kbd>P</kbd></span><span>Next palette</span>
-        <span><kbd>Drag</kbd> <kbd>Wheel</kbd> <kbd>↑</kbd><kbd>↓</kbd></span><span>Pan and zoom</span>
+        <span><kbd>Drag</kbd> <kbd>Wheel</kbd> <kbd>↑</kbd><kbd>↓</kbd></span><span>Pan and zoom (flick to glide)</span>
+        <span><kbd>Shift</kbd>+<kbd>Drag</kbd> / <kbd>Wheel</kbd></span><span>Sculpt the shape / spread it</span>
         <span><kbd>Q</kbd> <kbd>E</kbd></span><span>Rotate</span>
         <span><kbd>[</kbd> <kbd>]</kbd></span><span>Morph</span>
         <span><kbd>T</kbd></span><span>Tap a beat</span>
