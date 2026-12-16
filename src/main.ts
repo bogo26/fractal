@@ -236,8 +236,19 @@ class App {
   }
 
   private toggleFullscreen() {
-    if (document.fullscreenElement) void document.exitFullscreen();
-    else void document.documentElement.requestFullscreen().catch(() => undefined);
+    if (document.fullscreenElement) {
+      void document.exitFullscreen();
+      return;
+    }
+    const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void };
+    if (document.fullscreenEnabled && el.requestFullscreen) {
+      el.requestFullscreen({ navigationUI: 'hide' }).catch(() => this.ui.toast('Fullscreen was blocked by the browser.', true));
+    } else if (el.webkitRequestFullscreen) {
+      el.webkitRequestFullscreen();
+    } else {
+      // iPhone Safari has no page fullscreen; a home-screen install opens fullscreen instead.
+      this.ui.toast('For fullscreen on iPhone: Share → Add to Home Screen, then open it from there.', false, 6000);
+    }
   }
 
   // ---------------------------------------------------------------- spotify

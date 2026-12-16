@@ -110,12 +110,27 @@ body.idle { cursor: none; }
 .scene-title {
   position: absolute;
   top: calc(22px + env(safe-area-inset-top));
-  right: calc(22px + env(safe-area-inset-right));
+  right: calc(74px + env(safe-area-inset-right));
   text-align: right;
   pointer-events: none;
 }
 .scene-title .name { font-size: 22px; font-weight: 300; letter-spacing: 0.04em; }
 .scene-title .sub { font-size: 12px; color: var(--muted); margin-top: 4px; letter-spacing: 0.08em; }
+
+/* Fullscreen button (top-right) */
+.fs-btn {
+  position: absolute;
+  top: calc(16px + env(safe-area-inset-top));
+  right: calc(16px + env(safe-area-inset-right));
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  color: var(--text);
+}
+.fs-btn:hover { background: rgba(255, 95, 180, 0.2); }
+.fs-btn svg { width: 20px; height: 20px; }
 
 /* Bottom dock */
 .dock {

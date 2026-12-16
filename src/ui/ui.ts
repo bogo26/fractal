@@ -158,13 +158,21 @@ export class UI {
     const help = h('button', 'btn icon', icons.help);
     help.title = 'Help (?)';
     help.onclick = () => this.openModal(this.helpModal);
-    const fs = h('button', 'btn icon', icons.fullscreen);
-    fs.title = 'Fullscreen (F)';
-    fs.onclick = () => handlers.fullscreen();
-    // iPhone Safari has no fullscreen API for pages.
-    if (!document.fullscreenEnabled) fs.style.display = 'none';
-    dock.append(gear, help, fs);
+    dock.append(gear, help);
     this.hud.append(dock);
+
+    // Fullscreen: its own button in the top-right corner, so it's never pushed off a narrow dock.
+    const fs = h('button', 'fs-btn glass', icons.fullscreen);
+    fs.title = 'Fullscreen (F)';
+    fs.setAttribute('aria-label', 'Toggle fullscreen');
+    fs.onclick = () => handlers.fullscreen();
+    const syncFs = () => {
+      const on = !!document.fullscreenElement;
+      fs.innerHTML = on ? icons.exitFullscreen : icons.fullscreen;
+      fs.title = on ? 'Exit fullscreen (F)' : 'Fullscreen (F)';
+    };
+    document.addEventListener('fullscreenchange', syncFs);
+    this.hud.append(fs);
 
     // Settings panel.
     this.panel = h('div', 'panel glass');
