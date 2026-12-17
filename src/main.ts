@@ -79,7 +79,6 @@ class App {
     if (IS_PHONE) this.renderer.scale = 0.45;
     this.renderer.resize();
     this.camera = new CameraController(this.controls, {
-      nextScene: () => this.selectScene((this.scene + 1) % SCENES.length, 'gesture'),
       nextPalette: () => this.nextPalette('gesture'),
       hype: () => {
         this.hype = 1;

@@ -365,7 +365,6 @@ export class UI {
         <span class="g">Pinch + move</span><span>Grab and drag the fractal</span>
         <span class="g">Three fingers</span><span>Left/right morphs the shape, up/down shifts colour</span>
         <span class="g">Two hands</span><span>Spread to zoom, tilt like a steering wheel to rotate</span>
-        <span class="g">Hold a fist</span><span>Next fractal</span>
         <span class="g">Hold a peace sign</span><span>Next palette</span>
         <span class="g">Hold a thumbs up</span><span>Fly mode on / off: an endless dive</span>
       </div>
@@ -556,7 +555,6 @@ export class UI {
       row('Pinch + move', 'Drag', 'pinch') +
       row('Three fingers', 'Shape + colour', 'three') +
       row('Two hands', 'Zoom + rotate', 'two') +
-      row('Hold fist', 'Next scene', 'fist') +
       row('Hold peace', 'Next palette', 'peace') +
       row('Hold thumbs up', 'Fly mode', 'thumbs') +
       `</div><div class="act-sec cam-only"><h4>Face & body</h4>` +

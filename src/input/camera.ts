@@ -17,7 +17,6 @@ const MODELS = {
 };
 
 export interface CameraEvents {
-  nextScene: () => void;
   nextPalette: () => void;
   hype: () => void;
   /** Thumbs-up held: fly mode on / off (endless zoom). */
@@ -159,7 +158,7 @@ class HandTrack {
  *   any hand = stirs the picture: moving it drags the fractal and its trails like paint;
  *   pinch + move = grab and drag precisely;
  *   three fingers = left/right morphs the shape, up/down shifts colour;
- *   hold a fist = next fractal; hold a peace sign = next palette; hold a thumbs-up = fly mode on / off.
+ *   hold a peace sign = next palette; hold a thumbs-up = fly mode on / off.
  * Two hands: spread to zoom, tilt like a steering wheel to rotate.
  * Face:   turn / nod your head = tilt the view; open your mouth = intensity.
  * Body:   moving around adds energy; both hands above your head = hype burst.
@@ -452,10 +451,9 @@ export class CameraController {
       c.target.hue = (0.5 - h.palm.y) * 0.8;
       this.status = 'Three fingers: morph + colour';
     }
-    if (h.gesture === 'fist') this.status = `Fist: hold for next fractal ${this.holdPct(now)}`;
     if (h.gesture === 'peace') this.status = `Peace: hold for next palette ${this.holdPct(now)}`;
     if (h.gesture === 'thumbs') this.status = `Thumbs up: hold to fly ${this.holdPct(now)}`;
-    const holdable = h.gesture === 'fist' || h.gesture === 'peace' || h.gesture === 'thumbs';
+    const holdable = h.gesture === 'peace' || h.gesture === 'thumbs';
     this.trackHold(holdable ? h.gesture : null, now);
   }
 
@@ -518,7 +516,6 @@ export class CameraController {
     }
     if (g && !this.holdFired && now - this.holdSince > 0.7) {
       this.holdFired = true;
-      if (g === 'fist') this.events.nextScene();
       if (g === 'peace') this.events.nextPalette();
       if (g === 'thumbs') this.events.autopilot();
     }

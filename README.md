@@ -42,7 +42,6 @@ Open the printed URL in **Chrome or Edge** (tab-audio capture is Chromium-only).
 | Pinch + move | Grab and drag the fractal |
 | Three fingers | Left/right morphs the shape, up/down shifts colour |
 | Two hands | Spread to zoom, tilt like a steering wheel to rotate |
-| Hold a fist | Next fractal |
 | Hold a peace sign | Next palette |
 | Hold a thumbs up | Fly mode on / off (endless zoom) |
 | Turn / nod head | Tilt and orbit the view |
