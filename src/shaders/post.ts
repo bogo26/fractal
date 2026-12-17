@@ -22,7 +22,54 @@ uniform float uTime;
 uniform float uFlow;      // 0..1 liquid flow
 uniform vec4  uStir;      // hand: xy position (screen units), zw movement this frame (screen units)
 uniform float uStirAmt;
+uniform float uWarp;      // log-zoom travelled this frame (forward flight)
+uniform float uSpeed;     // smoothed travel speed
+uniform float uFlyPos;    // total distance travelled (moves the dust)
+uniform vec3 uPalA;
+uniform vec3 uPalB;
+uniform vec3 uPalC;
+uniform vec3 uPalD;
+uniform float uHue;
 out vec4 outColor;
+
+#define TAU 6.28318530718
+
+vec3 pal(float t) {
+  return uPalA + uPalB * cos(TAU * (uPalC * t + uPalD + uHue));
+}
+
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+// Flying dust: sparks on three depth layers stream out of the vanishing point as you
+// travel in, nearer layers faster (parallax), stretching into streaks at speed.
+vec3 dust(vec2 s) {
+  float r = length(s) + 1e-4;
+  float a = atan(s.y, s.x) / TAU + 0.5;
+  float show = smoothstep(0.25, 1.2, uSpeed);
+  if (show <= 0.0) return vec3(0.0);
+  vec3 acc = vec3(0.0);
+  for (int j = 0; j < 3; j++) {
+    float fj = float(j);
+    float dens = 22.0 + 12.0 * fj;
+    vec2 g = vec2(a * dens, (log(r) - uFlyPos * (0.8 + 0.5 * fj)) * (2.4 + 0.8 * fj));
+    vec2 id = vec2(mod(floor(g.x), dens), floor(g.y));
+    vec2 f = fract(g) - 0.5;
+    float h = hash12(id + fj * 31.7);
+    if (h < 0.86) continue;
+    vec2 o = vec2(hash12(id + 3.1), hash12(id + 7.7)) - 0.5;
+    vec2 d = f - o * 0.5;
+    // Radial streak: squash along the travel direction as speed rises.
+    d.y /= 1.0 + 1.6 * min(uSpeed, 2.0);
+    float spark = exp(-dot(d, d) * (420.0 - 90.0 * fj));
+    // Mostly pale light with a hint of the palette, like dust caught in a beam.
+    acc += mix(vec3(0.9), pal(h * 2.0 + fj * 0.2), 0.45) * spark * (0.35 + 0.3 * fj);
+  }
+  return acc * show * smoothstep(0.08, 0.5, r) * 0.6;
+}
 
 void main() {
   vec2 uv = gl_FragCoord.xy / uRes;
@@ -33,9 +80,13 @@ void main() {
   float m = smoothstep(0.0, 1.0, clamp(uMix * 1.4 - r * 0.4, 0.0, 1.0));
   vec3 col = mix(a, b, m);
 
-  // Trails: sample the previous frame slightly zoomed in and rotated...
+  float unit0 = min(uRes.x, uRes.y);
+  col += dust((gl_FragCoord.xy - 0.5 * uRes) / unit0);
+
+  // Trails: sample the previous frame zoomed in a little more than the flight itself,
+  // so bright detail leaves warp streaks racing outward...
   vec2 c = uv - 0.5;
-  float zoom = 0.992 - 0.01 * uBeat;
+  float zoom = exp(-uWarp * 1.35) * (0.996 - 0.008 * uBeat);
   float ang = 0.002 * sin(uTime * 0.2);
   c = mat2(cos(ang), -sin(ang), sin(ang), cos(ang)) * c * zoom;
   // ...carried along a slowly turning liquid flow field, so trails curl like smoke.
@@ -66,6 +117,7 @@ uniform float uTime;
 uniform float uBloom;
 uniform float uExposure;
 uniform float uVivid;     // 0..1 saturation boost
+uniform float uSpeed;     // travel speed (lens, blur)
 out vec4 outColor;
 
 vec3 aces(vec3 x) {
@@ -80,13 +132,27 @@ float hash(vec2 p) {
 void main() {
   vec2 uv = gl_FragCoord.xy / uRes;
   vec2 c = uv - 0.5;
+  // Effects ease off at high speed so the picture never dissolves into streaks.
+  float sp = uSpeed / (1.0 + 0.6 * uSpeed);
+  // Speed lens: at speed the edges stretch like a wide lens rushing forward.
+  float r2 = dot(c * vec2(uRes.x / uRes.y, 1.0), c * vec2(uRes.x / uRes.y, 1.0));
+  c *= 1.0 - 0.06 * sp * r2;
+  uv = c + 0.5;
 
-  // Chromatic aberration grows on beats and with treble.
-  float ca = 0.0015 + 0.006 * uBeat + 0.002 * uHigh;
+  // Chromatic aberration grows on beats, with treble and with speed.
+  float ca = 0.0015 + 0.006 * uBeat + 0.002 * uHigh + 0.004 * sp;
   vec3 col;
   col.r = texture(uSrc, uv + c * ca).r;
   col.g = texture(uSrc, uv).g;
   col.b = texture(uSrc, uv - c * ca).b;
+  // Radial motion blur towards the vanishing point.
+  if (sp > 0.05) {
+    vec3 acc = col;
+    for (int i = 1; i <= 6; i++) {
+      acc += texture(uSrc, 0.5 + c * (1.0 - float(i) * 0.005 * sp)).rgb;
+    }
+    col = mix(col, acc / 7.0, 0.7 * smoothstep(0.05, 0.6, sp));
+  }
 
   // Cheap wide bloom from the mip chain.
   vec3 bloom = textureLod(uSrc, uv, 2.0).rgb * 0.5
@@ -104,8 +170,8 @@ void main() {
   luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = clamp(mix(vec3(luma), col, 1.0 + 0.25 * uVivid), 0.0, 1.0);
 
-  float vig = smoothstep(0.95, 0.25, length(c * vec2(1.0, uRes.y / uRes.x) * 1.25));
-  col *= mix(0.55, 1.0, vig);
+  float vig = smoothstep(0.95, 0.25 - 0.08 * sp, length(c * vec2(1.0, uRes.y / uRes.x) * 1.25));
+  col *= mix(0.55 - 0.1 * sp, 1.0, vig);
 
   col += (hash(gl_FragCoord.xy + fract(uTime) * 100.0) - 0.5) * 0.025;
   outColor = vec4(col, 1.0);

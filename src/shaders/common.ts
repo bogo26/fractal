@@ -27,6 +27,8 @@ uniform vec4  uShape;
 uniform vec4  uStir;
 uniform float uStirAmt;   // 0..1, fades in while a hand is visible
 uniform float uFlow;      // 0..1 liquid flow setting
+uniform float uFlyDist;   // distance flown in fly mode (scenes that move on their own add it)
+uniform float uSpeed;     // how fast we travel into the picture (log-zoom / s), for speed effects
 
 uniform vec3 uPalA;
 uniform vec3 uPalB;

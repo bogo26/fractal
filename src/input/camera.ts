@@ -20,7 +20,7 @@ export interface CameraEvents {
   nextScene: () => void;
   nextPalette: () => void;
   hype: () => void;
-  /** Thumbs-up held: let the autopilot take over (auto-dive on deep scenes). */
+  /** Thumbs-up held: fly mode on / off (endless zoom). */
   autopilot: () => void;
   /** Any steering gesture: hand control back to the person. */
   navigate: () => void;
@@ -159,7 +159,7 @@ class HandTrack {
  *   any hand = stirs the picture: moving it drags the fractal and its trails like paint;
  *   pinch + move = grab and drag precisely;
  *   three fingers = left/right morphs the shape, up/down shifts colour;
- *   hold a fist = next fractal; hold a peace sign = next palette; hold a thumbs-up = autopilot.
+ *   hold a fist = next fractal; hold a peace sign = next palette; hold a thumbs-up = fly mode on / off.
  * Two hands: spread to zoom, tilt like a steering wheel to rotate.
  * Face:   turn / nod your head = tilt the view; open your mouth = intensity.
  * Body:   moving around adds energy; both hands above your head = hype burst.
@@ -454,7 +454,7 @@ export class CameraController {
     }
     if (h.gesture === 'fist') this.status = `Fist: hold for next fractal ${this.holdPct(now)}`;
     if (h.gesture === 'peace') this.status = `Peace: hold for next palette ${this.holdPct(now)}`;
-    if (h.gesture === 'thumbs') this.status = `Thumbs up: hold for autopilot ${this.holdPct(now)}`;
+    if (h.gesture === 'thumbs') this.status = `Thumbs up: hold to fly ${this.holdPct(now)}`;
     const holdable = h.gesture === 'fist' || h.gesture === 'peace' || h.gesture === 'thumbs';
     this.trackHold(holdable ? h.gesture : null, now);
   }

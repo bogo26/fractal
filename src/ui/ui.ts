@@ -9,6 +9,7 @@ export interface UIHandlers {
   audio: (kind: AudioSourceKind | 'off', file?: File) => void;
   toggleCamera: () => void;
   toggleAuto: () => void;
+  toggleFly: () => void;
   settingsChanged: (s: Settings) => void;
   spotifyConnect: (clientId: string) => void;
   spotifyLogout: () => void;
@@ -37,6 +38,7 @@ export class UI {
   private audioBtns: Record<AudioSourceKind, HTMLButtonElement>;
   private camBtn: HTMLButtonElement;
   private autoBtn: HTMLButtonElement;
+  private flyBtn: HTMLButtonElement;
   private spotifyBtn: HTMLButtonElement;
   private meterBar: HTMLElement;
   private panel: HTMLElement;
@@ -99,13 +101,17 @@ export class UI {
     const dock = h('div', 'dock glass');
     sceneNames.forEach((name, i) => {
       const b = h('button', 'btn scene-chip', `<span class="num">${i + 1}</span><span class="label">${name}</span>`);
-      b.title = `${name} (${i + 1})`;
+      b.title = `${name} (${'1234567890-='[i] ?? ''})`;
       // On phones only the current scene shows; tapping it moves to the next one.
       b.onclick = () => handlers.selectScene(this.device.phone && b.classList.contains('active') ? (i + 1) % sceneNames.length : i);
       this.sceneBtns.push(b);
       dock.append(b);
     });
     dock.append(h('div', 'sep'));
+    this.flyBtn = h('button', 'btn fly-btn', `${icons.infinity}<span>Fly</span>`);
+    this.flyBtn.title = 'Fly mode: endless zoom (Z, or hold a thumbs up)';
+    this.flyBtn.onclick = () => handlers.toggleFly();
+    dock.append(this.flyBtn);
     const pal = h('button', 'btn icon', icons.palette);
     pal.title = 'Next palette (P)';
     pal.onclick = () => handlers.nextPalette();
@@ -354,7 +360,7 @@ export class UI {
         <span class="g">Two hands</span><span>Spread to zoom, tilt like a steering wheel to rotate</span>
         <span class="g">Hold a fist</span><span>Next fractal</span>
         <span class="g">Hold a peace sign</span><span>Next palette</span>
-        <span class="g">Hold a thumbs up</span><span>Autopilot (endless dive on Deep Dive)</span>
+        <span class="g">Hold a thumbs up</span><span>Fly mode on / off: an endless dive</span>
       </div>
       <h4>Face & body</h4>
       <div class="help-grid">
@@ -371,7 +377,8 @@ export class UI {
       </div>
       <h4>Keyboard & mouse</h4>
       <div class="help-grid">
-        <span><kbd>1</kbd>–<kbd>9</kbd> <kbd>←</kbd><kbd>→</kbd></span><span>Pick / cycle fractals</span>
+        <span><kbd>1</kbd>–<kbd>0</kbd> <kbd>-</kbd> <kbd>←</kbd><kbd>→</kbd></span><span>Pick / cycle fractals</span>
+        <span><kbd>Z</kbd></span><span>Fly mode: endless zoom (steer to look around)</span>
         <span><kbd>P</kbd></span><span>Next palette</span>
         <span><kbd>Drag</kbd> <kbd>Wheel</kbd> <kbd>↑</kbd><kbd>↓</kbd></span><span>Pan and zoom (flick to glide)</span>
         <span><kbd>Shift</kbd>+<kbd>Drag</kbd> / <kbd>Wheel</kbd></span><span>Sculpt the shape / spread it</span>
@@ -523,6 +530,10 @@ export class UI {
 
   setCameraStatus(text: string) {
     this.camStatus.textContent = text;
+  }
+
+  setFly(on: boolean) {
+    this.flyBtn.classList.toggle('active', on);
   }
 
   setAuto(on: boolean) {

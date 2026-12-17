@@ -1,6 +1,6 @@
 import './style.css';
 import { Renderer, type Uniforms } from './renderer';
-import { DeepView, diveTargets, juliaBeta, type DeepTarget } from './deep';
+import { DeepView, diveTargets, juliaBeta, juliaLoop, toNum, type DeepTarget } from './deep';
 import { SCENES } from './shaders/scenes';
 import { PALETTES, Palette, lerpPalette } from './palettes';
 import { Controls, clamp } from './controls';
@@ -61,6 +61,19 @@ class App {
   private juliaTarget: DeepTarget | null = null;
   private juliaT = 0;
 
+  // Fly mode: an endless forward flight.
+  private fly = false;
+  /** Forward speed in log-zoom per second (set each frame from speed, music and beats). */
+  private flyRate = 0;
+  /** Fly-only distance, for scenes that move on their own (tunnels, cathedral). */
+  private flyDist = 0;
+  /** Total travel, in log-zoom units, for the flying dust. */
+  private flyPos = 0;
+  private prevLogZoom = 0;
+  /** Log-zoom removed by seamless loop jumps this frame (so speed measures stay smooth). */
+  private loopShift = 0;
+  private speedSm = 0;
+
   constructor() {
     this.renderer = new Renderer(this.canvas);
     if (IS_PHONE) this.renderer.scale = 0.45;
@@ -72,10 +85,7 @@ class App {
         this.hype = 1;
         this.ui.toast('Hype!', false, 900);
       },
-      autopilot: () => {
-        this.autopilot = true;
-        this.ui.toast('Autopilot on (move a hand to take over)', false, 1800);
-      },
+      autopilot: () => this.toggleFly(),
       navigate: () => {
         this.autopilot = false;
         this.lastInteraction = this.clock;
@@ -98,6 +108,7 @@ class App {
         audio: (kind, file) => void this.setAudio(kind, file),
         toggleCamera: () => void this.toggleCamera(),
         toggleAuto: () => this.toggleAuto(),
+        toggleFly: () => this.toggleFly(),
         settingsChanged: (s) => this.applySettings(s),
         spotifyConnect: (id) => void this.spotifyConnect(id),
         spotifyLogout: () => {
@@ -207,8 +218,19 @@ class App {
       const dv = this.deepView(idx);
       const scale = def.panScale ?? 2.6;
       if (idx === this.scene) {
-        // Move the float pan into the high-precision centre and keep the floats near zero.
-        dv.pan(v.panX, v.panY);
+        if (this.fly && this.diveState === 'dive') {
+          // Flying: steering looks around (screen units) instead of leaving the dive line,
+          // so the endless loop stays seamless. It drifts back to centre on its own.
+          const c = Math.cos(v.rot), sn = Math.sin(v.rot), k = v.zoom / scale;
+          dv.lookX = clamp(dv.lookX + (c * v.panX - sn * v.panY) * k, -0.45, 0.45) * Math.exp(-dt * 0.3);
+          dv.lookY = clamp(dv.lookY + (sn * v.panX + c * v.panY) * k, -0.45, 0.45) * Math.exp(-dt * 0.3);
+        } else {
+          // Move the float pan into the high-precision centre and keep the floats near zero.
+          dv.pan(v.panX, v.panY);
+          const f = Math.exp(-dt * 3);
+          dv.lookX *= f;
+          dv.lookY *= f;
+        }
         ctl.target.panX -= v.panX;
         ctl.target.panY -= v.panY;
         v.panX = 0;
@@ -234,7 +256,8 @@ class App {
           dv.z0x = v.shapeX * reach;
           dv.z0y = v.shapeY * reach;
         }
-        this.autoDive(dt, idle, dv);
+        this.dive(dt, idle || this.fly, dv);
+        dv.zoom = v.zoom; // after the dive: a seamless loop jump may have just changed it
         const aspect = Math.max(this.canvas.width, this.canvas.height) / Math.max(1, Math.min(this.canvas.width, this.canvas.height));
         dv.update(v.zoom, (scale / v.zoom) * aspect, this.clock, false);
       }
@@ -242,51 +265,87 @@ class App {
       const [ox, oy] = dv.offset();
       out[idx] = {
         uRefLen: dv.orbit?.len ?? 1,
-        uMaxIter: DeepView.maxIterFor(dv.zoom),
+        uMaxIter: DeepView.maxIterFor(Math.max(dv.zoom, dv.loopN ? dv.loopHi : 0)),
         uScale: scale / dv.zoom,
         uOffset: [ox, oy],
         uJulia: dv.julia ? 1 : 0,
+        uLoopN: dv.loopN,
+        uLook: [dv.lookX, dv.lookY],
       };
     }
     return out;
   }
 
-  /** When nobody is steering Deep Dive, glide into famous spots forever, rewinding between them. */
-  private autoDive(dt: number, idle: boolean, dv: DeepView) {
+  /**
+   * The dive: glide onto a spot that repeats itself forever and keep zooming in. Once deep
+   * enough, the zoom loops seamlessly (jump back by the spot's own repeat factor), so it
+   * never ends and never rewinds. Runs when idle, or always in fly mode.
+   */
+  private dive(dt: number, active: boolean, dv: DeepView) {
     const ctl = this.controls;
-    if (!idle) {
+    if (!active) {
       this.diveState = 'off';
+      dv.loopN = 0;
       return;
     }
     this.targets ??= diveTargets();
+    const n = this.targets.length;
     if (this.diveState === 'off') {
+      this.diveIndex = (this.diveIndex + 1) % n;
+      // Fly mode only goes where the dive can loop forever.
+      if (this.fly) for (let i = 0; i < n && !this.targets[this.diveIndex].loop; i++) this.diveIndex = (this.diveIndex + 1) % n;
       this.diveState = ctl.value.zoom > 3 ? 'rewind' : 'dive';
-      this.diveIndex = (this.diveIndex + 1) % this.targets.length;
       this.juliaTarget = null;
     }
     let tgt = this.targets[this.diveIndex];
     if (dv.julia) {
-      // Julia: dive into the set's repelling fixed point for the current constant.
-      if (!this.juliaTarget || this.diveState === 'rewind' || ctl.value.zoom < 1000) {
-        const [x, y] = juliaBeta(dv.juliaX, dv.juliaY);
-        this.juliaTarget = { name: 'Julia spiral', x, y };
-      }
+      // Julia: dive into the set's repelling fixed point β for the current constant.
+      const [x, y] = juliaBeta(dv.juliaX, dv.juliaY);
+      this.juliaTarget = { name: 'Julia spiral', x, y, loop: juliaLoop(toNum(x), toNum(y)) };
       tgt = this.juliaTarget;
     }
     if (this.diveState === 'rewind') {
+      dv.loopN = 0;
       ctl.target.zoom = 1;
       dv.glideTo(tgt.x, tgt.y, 1 - Math.exp(-dt * 1.5));
       if (ctl.value.zoom < 1.5) this.diveState = 'dive';
       return;
     }
-    // Centre locks onto the target quickly while zoom grows steadily.
-    dv.glideTo(tgt.x, tgt.y, 1 - Math.exp(-dt * 2.5));
-    ctl.target.zoom = Math.min(ctl.maxZoom, ctl.target.zoom * Math.exp(dt * 0.5 * this.settings.speed));
-    ctl.target.rot += dt * 0.04;
-    if (ctl.value.zoom > ctl.maxZoom * 0.2) {
-      this.diveIndex = (this.diveIndex + 1) % this.targets.length;
-      this.diveState = 'rewind';
-      if (!dv.julia) this.ui.toast(`Next dive: ${this.targets[this.diveIndex].name}`, false, 2200);
+    const rate = this.fly ? this.flyRate : 0.5 * this.settings.speed;
+    ctl.target.zoom = Math.min(ctl.maxZoom, ctl.target.zoom * Math.exp(dt * rate));
+    if (!this.fly) ctl.target.rot += dt * 0.04;
+    const L = tgt.loop;
+    if (!L) {
+      // A spot that doesn't repeat exactly: dive to the limit, then move on.
+      dv.loopN = 0;
+      dv.glideTo(tgt.x, tgt.y, 1 - Math.exp(-dt * 2.5));
+      if (ctl.value.zoom > ctl.maxZoom * 0.2) {
+        this.diveIndex = (this.diveIndex + 1) % n;
+        this.diveState = 'rewind';
+        if (!dv.julia) this.ui.toast(`Next dive: ${this.targets[this.diveIndex].name}`, false, 2200);
+      }
+      return;
+    }
+    // Endless: lock onto the spot, and loop the zoom by a whole number of repeats.
+    const Z0 = 1e4;
+    const k = Math.max(1, Math.ceil(Math.log(600) / Math.log(L.abs)));
+    const F = Math.pow(L.abs, k);
+    dv.loopN = k * L.iters;
+    dv.loopHi = Z0 * F;
+    if (ctl.value.zoom > 200) {
+      dv.cx = tgt.x;
+      dv.cy = tgt.y;
+    } else {
+      dv.glideTo(tgt.x, tgt.y, 1 - Math.exp(-dt * 2.5));
+    }
+    if (ctl.value.zoom >= Z0 * F) {
+      ctl.value.zoom /= F;
+      ctl.target.zoom /= F;
+      // The picture repeats turned by k·arg(ρ); turning the view back by that keeps it identical.
+      const da = -k * L.arg;
+      ctl.value.rot += da;
+      ctl.target.rot += da;
+      this.loopShift += Math.log(F);
     }
   }
 
@@ -345,6 +404,19 @@ class App {
       const err = e as Error;
       this.ui.toast(err.name === 'NotAllowedError' ? 'Camera permission was not given.' : `Camera failed: ${err.message}`, true, 6000);
     }
+  }
+
+  /** Fly mode: an endless forward flight that keeps going while you steer and sculpt. */
+  toggleFly(on = !this.fly) {
+    this.fly = on;
+    this.autopilot = false;
+    this.diveState = 'off';
+    if (on && !SCENES[this.scene].endless) {
+      const i = SCENES.findIndex((d) => d.id === 'tunnel');
+      this.selectScene(i >= 0 ? i : SCENES.findIndex((d) => d.endless), 'gesture');
+    }
+    this.ui.setFly(on);
+    this.ui.toast(on ? 'Fly mode: endless zoom. Steer to look around (Z to stop)' : 'Fly mode off', false, 2000);
   }
 
   private toggleAuto() {
@@ -532,7 +604,8 @@ class App {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key;
       const ctl = this.controls;
-      if (k >= '1' && k <= String(SCENES.length)) this.selectScene(Number(k) - 1, 'key');
+      const digit = '1234567890-='.indexOf(k);
+      if (digit >= 0 && digit < SCENES.length) this.selectScene(digit, 'key');
       else if (k === 'ArrowRight' || k === ' ') this.selectScene((this.scene + 1) % SCENES.length, 'key');
       else if (k === 'ArrowLeft') this.selectScene((this.scene + SCENES.length - 1) % SCENES.length, 'key');
       else if (k === 'ArrowUp') ctl.zoomBy(1.25, false);
@@ -541,6 +614,7 @@ class App {
       else if (k === 'e' || k === 'E') ctl.target.rot -= 0.2;
       else if (k === '[') ctl.target.morph = clamp(ctl.target.morph - 0.05, 0, 1);
       else if (k === ']') ctl.target.morph = clamp(ctl.target.morph + 0.05, 0, 1);
+      else if (k === 'z' || k === 'Z') this.toggleFly();
       else if (k === 'p' || k === 'P') this.nextPalette('key');
       else if (k === 'c' || k === 'C') void this.toggleCamera();
       else if (k === 'a' || k === 'A') this.toggleAuto();
@@ -599,16 +673,33 @@ class App {
 
     const energy = clamp(Math.max(a.level * 0.75 + a.bass * 0.35, ctl.motionEnergy) + this.hype * 0.5, 0, 1.4);
     if (!this.debug.freezeTime) this.time += dt * this.settings.speed * (0.7 + 0.9 * energy);
+    // Fly speed: steady forward motion that surges with the music and on every beat.
+    const beatNow = Math.min(1, a.beat + this.hype * 0.6);
+    this.flyRate = 0.75 * this.settings.speed * (0.7 + 0.6 * energy) + 0.9 * beatNow;
+    if (this.fly) this.flyDist += this.flyRate * dt;
     ctl.step(dt);
+    this.loopShift = 0;
     const sceneUniforms = this.updateDeep(dt, idle, a.mid);
+
+    // How fast we're travelling into the picture (log-zoom per frame), for the speed effects.
+    const def = SCENES[this.scene];
+    const lz = Math.log(ctl.value.zoom);
+    let warp = lz - this.prevLogZoom + this.loopShift;
+    this.prevLogZoom = lz;
+    if (Math.abs(warp) > 0.5) warp = 0;
+    if (def.flight) warp += (def.flight * this.settings.speed * (0.7 + 0.9 * energy) + (this.fly ? this.flyRate : 0)) * dt;
+    this.flyPos += warp;
+    this.speedSm += (Math.abs(warp) / dt - this.speedSm) * (1 - Math.exp(-dt * 3));
 
     // Scene changes: timed, or on a drop (sudden loudness after a quieter stretch).
     this.slowLevel += (a.level - this.slowLevel) * (1 - Math.exp(-dt / 6));
     const sinceChange = this.clock - this.lastSceneChange;
     if (this.settings.autoScenes && this.sceneMix >= 1) {
       const drop = a.active && a.bass > 0.85 && this.slowLevel < 0.4 && sinceChange > 20;
-      if (sinceChange > AUTO_SCENE_EVERY || drop) {
-        this.selectScene((this.scene + 1) % SCENES.length, 'auto');
+      if (sinceChange > (this.fly ? 40 : AUTO_SCENE_EVERY) || drop) {
+        let next = (this.scene + 1) % SCENES.length;
+        if (this.fly) while (!SCENES[next].endless) next = (next + 1) % SCENES.length;
+        this.selectScene(next, 'auto');
         if (Math.random() < 0.35) this.nextPalette('auto');
       }
     }
@@ -626,11 +717,15 @@ class App {
       sceneB: this.scene,
       mix: smooth(this.sceneMix),
       // Per-frame trail decay, normalised to 60 fps so trails look the same at any frame rate.
-      feedback: Math.pow(this.settings.trails, dt * 60),
+      // Fast flight stretches the trails into warp streaks.
+      feedback: Math.pow(Math.max(this.settings.trails, Math.min(0.78, 0.35 + 0.25 * this.speedSm)), dt * 60),
       bloom: this.settings.bloom,
       exposure: 1.0,
       flow: this.settings.flow,
       vivid: this.settings.vivid,
+      warp,
+      speed: Math.min(this.speedSm, 3),
+      flyPos: this.flyPos,
       stir: [st.x, st.y, st.vx * dt, st.vy * dt],
       stirAmt: st.amt,
       sceneUniforms,
@@ -657,6 +752,8 @@ class App {
         uStir: [st.x, st.y, st.vx, st.vy],
         uStirAmt: st.amt,
         uFlow: this.settings.flow,
+        uFlyDist: this.flyDist,
+        uSpeed: Math.min(this.speedSm, 3),
       },
     });
     if (this.debug.enabled) {

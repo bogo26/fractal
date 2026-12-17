@@ -36,6 +36,10 @@ export interface FrameInput {
   /** Hand stir for the trails: position and movement this frame, in screen units. */
   stir: [number, number, number, number];
   stirAmt: number;
+  /** Travel into the picture: log-zoom this frame, smoothed speed, and total distance. */
+  warp: number;
+  speed: number;
+  flyPos: number;
 }
 
 /**
@@ -254,6 +258,14 @@ export class Renderer {
       uFlow: f.flow,
       uStir: f.stir,
       uStirAmt: f.stirAmt,
+      uWarp: f.warp,
+      uSpeed: f.speed,
+      uFlyPos: f.flyPos,
+      uPalA: f.uniforms.uPalA,
+      uPalB: f.uniforms.uPalB,
+      uPalC: f.uniforms.uPalC,
+      uPalD: f.uniforms.uPalD,
+      uHue: f.uniforms.uHue,
     });
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindTexture(gl.TEXTURE_2D, next.tex);
@@ -273,6 +285,7 @@ export class Renderer {
       uBloom: this.hdr ? f.bloom : 0,
       uExposure: f.exposure,
       uVivid: f.vivid,
+      uSpeed: f.speed,
     });
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }

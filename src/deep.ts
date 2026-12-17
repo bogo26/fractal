@@ -153,10 +153,56 @@ export function juliaBeta(cx: number, cy: number): [Big, Big] {
   return [zx, zy];
 }
 
+/**
+ * How a dive target repeats itself: zooming in by `abs` (and turning by `arg`)
+ * shows the same picture again, `iters` iterations deeper. That lets a dive loop
+ * seamlessly forever instead of running out of numbers.
+ */
+export interface LoopInfo {
+  abs: number;
+  arg: number;
+  iters: number;
+}
+
 export interface DeepTarget {
   name: string;
   x: Big;
   y: Big;
+  loop?: LoopInfo | null;
+}
+
+/** Self-similarity of a Misiurewicz point: the multiplier of the cycle its orbit lands on. */
+export function misiurewiczLoop(cx: number, cy: number): LoopInfo | null {
+  const zs: [number, number][] = [[0, 0]];
+  let x = 0, y = 0;
+  for (let n = 0; n < 80; n++) {
+    const nx = x * x - y * y + cx;
+    y = 2 * x * y + cy;
+    x = nx;
+    zs.push([x, y]);
+  }
+  for (let l = 1; l < 40; l++) {
+    for (let p = 1; p <= 6; p++) {
+      const a = zs[l], b = zs[l + p];
+      if (Math.hypot(a[0] - b[0], a[1] - b[1]) > 1e-7) continue;
+      let rx = 1, ry = 0;
+      for (let k = l; k < l + p; k++) {
+        const [zx, zy] = zs[k];
+        const nx = rx * 2 * zx - ry * 2 * zy;
+        ry = rx * 2 * zy + ry * 2 * zx;
+        rx = nx;
+      }
+      const abs = Math.hypot(rx, ry);
+      return abs > 1.02 ? { abs, arg: Math.atan2(ry, rx), iters: p } : null;
+    }
+  }
+  return null;
+}
+
+/** Julia sets repeat around β with factor f'(β) = 2β, one iteration per repeat. */
+export function juliaLoop(bx: number, by: number): LoopInfo | null {
+  const abs = 2 * Math.hypot(bx, by);
+  return abs > 1.05 ? { abs, arg: Math.atan2(by, bx), iters: 1 } : null;
 }
 
 /** Places worth diving into forever. */
@@ -164,12 +210,13 @@ export function diveTargets(): DeepTarget[] {
   const [m31x, m31y] = misiurewicz(-1.5437, 0, 3);
   const [m41x, m41y] = misiurewicz(-0.10109636, 0.95628651, 4);
   const [spx, spy] = misiurewicz(-0.77568377, 0.13646737, 24);
+  const t = (name: string, x: Big, y: Big): DeepTarget => ({ name, x, y, loop: misiurewiczLoop(toNum(x), toNum(y)) });
   return [
-    { name: 'Seahorse Valley', x: parseBig('-0.743643887037158704752191506114774'), y: parseBig('0.131825904205311970493132056385139') },
-    { name: 'Spiral of i', x: 0n, y: ONE },
-    { name: 'Antenna spiral', x: m31x, y: m31y },
-    { name: 'Spiral arm', x: m41x, y: m41y },
-    { name: 'Double spiral', x: spx, y: spy },
+    t('Spiral of i', 0n, ONE),
+    t('Antenna spiral', m31x, m31y),
+    t('Spiral arm', m41x, m41y),
+    t('Double spiral', spx, spy),
+    { name: 'Seahorse Valley', x: parseBig('-0.743643887037158704752191506114774'), y: parseBig('0.131825904205311970493132056385139'), loop: null },
   ];
 }
 
@@ -195,6 +242,12 @@ export class DeepView {
   // Mandelbrot starting point (normally 0; the sculpt bends the set by moving it).
   z0x = 0;
   z0y = 0;
+  /** While an endless dive loops: iterations per loop (for seamless colours) and the loop's top zoom. */
+  loopN = 0;
+  loopHi = 0;
+  /** Fly mode: where you look, in screen units from the dive point (survives loop jumps). */
+  lookX = 0;
+  lookY = 0;
 
   constructor(
     readonly julia: boolean,

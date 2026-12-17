@@ -1,6 +1,7 @@
 import { COMMON } from './common';
 import { SCENES_2 } from './scenes2';
 import { JULIA_DEEP, MANDEL_DEEP } from './deep';
+import { SCENES_3 } from './scenes3';
 
 export interface SceneDef {
   id: string;
@@ -14,6 +15,10 @@ export interface SceneDef {
   panScale?: number;
   /** Deep-zoom scenes use the high-precision perturbation engine. */
   deep?: { julia: boolean; homeX: number; homeY: number };
+  /** Can fly forever (fly mode only visits these). */
+  endless?: boolean;
+  /** The scene's own forward motion, in log-zoom per second (drives the speed effects). */
+  flight?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -152,7 +157,7 @@ void main() {
 
   // Log-polar: moving along log(r) is an endless zoom into the centre.
   float speed = 0.12 + 0.2 * uEnergy;
-  float lrRaw = log(r) - uTime * speed;
+  float lrRaw = log(r) - uTime * speed - uFlyDist;
   // Folding the repeat makes the seams between rings continuous.
   float lr = abs(mod(lrRaw, 0.9) - 0.45);
   vec2 p = vec2(a, lr) * (2.2 / uZoom) + uPan;
@@ -228,7 +233,7 @@ void main() {
   gK = 1.15 + 0.12 * uMorph + 0.04 * sin(uTime * 0.13) + 0.03 * uBass + 0.09 * uShape.x + 0.1 * uShape.w;
   gBox = vec3(sh(uShape.y, 0.82, 1.22), 1.0, sh(uShape.z, 0.82, 1.22));
 
-  float tt = uTime * (0.05 + 0.04 * uEnergy);
+  float tt = uTime * (0.05 + 0.04 * uEnergy) + uFlyDist * 0.12;
   vec3 ro = vec3(0.6 * cos(tt * 1.3), 0.9 + 0.25 * sin(tt * 0.9), tt * 2.0);
   ro.xy += uPan * 0.6;
   vec3 fw = normalize(vec3(0.25 * sin(tt * 0.7) + uTilt.x * 0.8, -0.15 + uTilt.y * 0.6, 1.0));
@@ -272,10 +277,10 @@ void main() {
 `;
 
 const BASE: SceneDef[] = [
-  { id: 'julia', name: 'Julia Bloom', cost: 2, frag: JULIA_DEEP, maxZoom: 1e28, panScale: 2.0, deep: { julia: true, homeX: 0, homeY: 0 } },
+  { id: 'julia', name: 'Julia Bloom', cost: 2, frag: JULIA_DEEP, maxZoom: 1e28, panScale: 2.0, deep: { julia: true, homeX: 0, homeY: 0 }, endless: true },
   { id: 'bulb', name: 'Mandelbulb', cost: 4, frag: mandelbulb, maxZoom: 6 },
-  { id: 'kaleido', name: 'Kaleido Tunnel', cost: 1, frag: kaleido, maxZoom: 40 },
-  { id: 'apollonian', name: 'Apollonian Cathedral', cost: 3, frag: apollonian, maxZoom: 4 },
+  { id: 'kaleido', name: 'Kaleido Tunnel', cost: 1, frag: kaleido, maxZoom: 40, endless: true, flight: 0.15 },
+  { id: 'apollonian', name: 'Apollonian Cathedral', cost: 3, frag: apollonian, maxZoom: 4, endless: true, flight: 0.25 },
 ];
 
 const DEEP_DIVE: SceneDef = {
@@ -286,6 +291,7 @@ const DEEP_DIVE: SceneDef = {
   maxZoom: 1e30,
   panScale: 2.8,
   deep: { julia: false, homeX: -0.6, homeY: 0 },
+  endless: true,
 };
 
-export const SCENES: SceneDef[] = [...BASE, ...SCENES_2, DEEP_DIVE];
+export const SCENES: SceneDef[] = [...BASE, ...SCENES_2, DEEP_DIVE, ...SCENES_3];

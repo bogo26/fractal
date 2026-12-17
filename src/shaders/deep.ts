@@ -11,6 +11,14 @@ uniform float uMaxIter;
 uniform float uScale;     // fractal units per screenUV unit
 uniform vec2  uOffset;    // view centre minus reference point
 uniform float uJulia;     // 1 = Julia (vary z0), 0 = Mandelbrot (vary c)
+uniform float uLoopN;     // endless dive: iterations per seamless loop (0 = not looping)
+uniform vec2  uLook;      // fly mode: look offset from the dive point (screen units)
+
+// Colour position along the iteration count. While looping it repeats exactly once per loop,
+// so the colours line up across the seamless jump; otherwise log-scaled to cycle at any depth.
+float cyc(float sn, float logScale) {
+  return uLoopN > 0.5 ? sn / uLoopN : log2(max(sn, 1.0)) * logScale;
+}
 
 vec2 refAt(float i) {
   int k = int(i);
@@ -84,9 +92,11 @@ Deep iterate(vec2 uv) {
 
 // Fake 3D relief from the normal: light swings slowly around the set.
 float relief(vec2 n) {
-  float la = 0.8 + uTime * 0.05;
+  // Light fixed relative to the screen, so it doesn't jump when an endless dive loops.
+  float la = 0.8 + 0.3 * sin(uTime * 0.05);
+  vec2 l = rot2(uRot) * vec2(cos(la), sin(la));
   float h2 = 1.4;
-  return clamp((dot(n, vec2(cos(la), sin(la))) + h2) / (1.0 + h2), 0.0, 1.0);
+  return clamp((dot(n, l) + h2) / (1.0 + h2), 0.0, 1.0);
 }
 
 vec2 deepUV() {
@@ -97,7 +107,7 @@ vec2 deepUV() {
   float r2 = dot(uv, uv);
   uv = rot2(uShape.w * 1.7 * exp(-r2 * 3.0)) * uv;
   uv *= 1.0 - 0.32 * uShape.z * exp(-r2 * 4.0);
-  return rot2(uRot) * uv;
+  return rot2(uRot) * (uv + uLook);
 }
 `;
 
@@ -112,8 +122,7 @@ void main() {
     col = pal(r.trap * 1.5 + 0.6) * 0.16 * (0.5 + uLevel);
   } else {
     float sn = r.n - log2(log2(r.r2)) + 4.0;
-    // Log-scaled bands so colours keep cycling at any depth.
-    float band = log2(max(sn, 1.0)) * 0.55;
+    float band = cyc(sn, 0.55);
     edge = exp(-r.de / (px * 3.0));
     float near = exp(-r.de / (px * 40.0));
     float lam = relief(r.nrm);
@@ -122,7 +131,7 @@ void main() {
     // A second hue rides on the stripes, so the bands carry fine filigree.
     col += pal(band + 0.45 + uTime * 0.01) * smoothstep(0.55, 0.95, r.stripe) * near * 0.35;
     col += pal(band + 0.6) * pow(lam, 14.0) * near * 0.35;
-    col *= 0.75 + 0.25 * cos(sn * 0.35 - uTime * (0.6 + 2.0 * uMid));
+    col *= 0.75 + 0.25 * cos(band * TAU * 2.0 - uTime * (0.6 + 2.0 * uMid));
   }
   float glow = exp(-r.trap * (16.0 - 6.0 * uIntensity)) * (0.15 + 0.85 * edge);
   col += pal(r.trap * 3.0 + 0.3 + uHigh * 0.5) * glow * (0.45 + 0.8 * uIntensity + 0.8 * uBeat);
@@ -141,7 +150,7 @@ void main() {
     col = pal(0.55 + r.trap * 0.5) * 0.035 * (0.6 + uLevel);
   } else {
     float sn = r.n - log2(log2(r.r2)) + 4.0;
-    float band = log2(max(sn, 1.0)) * 0.9 + uTime * 0.02 + uHue;
+    float band = cyc(sn, 0.9) + uTime * 0.02 + uHue;
     // Distance estimate: filaments become crisp glowing lines at any zoom.
     float d = r.de / px;
     float edge = exp(-d * 0.45);
@@ -152,7 +161,7 @@ void main() {
     base += pal(band + 0.3) * pow(lam, 16.0) * halo * 0.3;
     col = base + pal(band + 0.15) * edge * (0.9 + 0.7 * uIntensity + 0.9 * uBeat);
     // Slow colour flow along the bands with the music.
-    col *= 0.9 + 0.1 * sin(log2(max(sn, 1.0)) * 6.0 - uTime * (1.0 + 2.5 * uMid));
+    col *= 0.9 + 0.1 * sin(cyc(sn, 0.95) * TAU - uTime * (1.0 + 2.5 * uMid));
   }
   col += pal(0.9) * exp(-r.trap * 30.0) * 0.12 * (uHigh + 0.3);
   outColor = vec4(col, 1.0);

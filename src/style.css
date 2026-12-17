@@ -391,3 +391,24 @@ input[type='range']::-moz-range-thumb {
   .cta { flex-basis: 100%; }
   .dbg { left: 8px !important; right: 8px; width: auto !important; top: calc(56px + env(safe-area-inset-top)) !important; max-height: 45vh !important; }
 }
+
+/* Fly mode button: the infinity sign with a label, glowing while flying. */
+.fly-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px 0 10px;
+}
+.fly-btn svg {
+  width: 22px;
+  height: 22px;
+}
+.fly-btn.active {
+  color: #fff;
+  background: linear-gradient(120deg, rgba(255, 120, 200, 0.35), rgba(120, 180, 255, 0.35));
+  box-shadow: 0 0 18px rgba(255, 140, 220, 0.35);
+}
+@media (max-width: 640px) {
+  .fly-btn { padding: 0 8px; }
+  .fly-btn span { display: none; }
+}
