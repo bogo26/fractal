@@ -39,6 +39,8 @@ export class UI {
   private camBtn: HTMLButtonElement;
   private autoBtn: HTMLButtonElement;
   private flyBtn: HTMLButtonElement;
+  private actions!: HTMLElement;
+  private actionGesture = '';
   private spotifyBtn: HTMLButtonElement;
   private meterBar: HTMLElement;
   private panel: HTMLElement;
@@ -194,6 +196,9 @@ export class UI {
     this.camBox.append(this.camCanvas, this.camStatus);
     this.hud.append(this.camBox);
 
+    this.actions = this.buildActions();
+    this.hud.append(this.actions);
+
     this.toasts = h('div', 'toasts');
     this.hud.append(this.toasts);
 
@@ -278,7 +283,7 @@ export class UI {
     qrow.append(qbtns);
     p.append(qrow);
 
-    const toggle = (key: 'autoScenes' | 'artPalette' | 'hands' | 'face' | 'body' | 'showCamera', label: string) => {
+    const toggle = (key: 'autoScenes' | 'artPalette' | 'hands' | 'face' | 'body' | 'showCamera' | 'showActions', label: string) => {
       const l = h('label', 'toggle', `<span>${label}</span>`);
       const inp = h('input');
       inp.type = 'checkbox';
@@ -288,12 +293,14 @@ export class UI {
         s[key] = inp.checked;
         this.handlers.settingsChanged(s);
         if (key === 'autoScenes') this.setAuto(s.autoScenes);
+        if (key === 'showActions') this.setActionsVisible(s.showActions);
       };
       l.append(inp, h('span', 'sw'));
       p.append(l);
     };
     toggle('autoScenes', 'Auto-change scenes');
     toggle('artPalette', 'Colours from album art');
+    toggle('showActions', 'Show actions list');
     p.append(h('h3', '', 'Camera tracking'));
     slider('cameraSmoothing', 'Camera smoothing', 0, 1, 0.01, smoothLabel);
     slider('gestureSpeed', 'Gesture speed', 0.3, 2.5, 0.05, (v) => v.toFixed(2) + '×');
@@ -530,6 +537,70 @@ export class UI {
 
   setCameraStatus(text: string) {
     this.camStatus.textContent = text;
+  }
+
+  /**
+   * The actions list: what you can do right now. Hand gestures show while the camera
+   * is on; the touch or keyboard list depends on the device.
+   */
+  private buildActions(): HTMLElement {
+    const el = h('div', 'actions glass');
+    const row = (g: string, what: string, gesture = '') =>
+      `<div class="act"${gesture ? ` data-g="${gesture}"` : ''}><span class="k">${g}</span><span>${what}</span></div>`;
+    const hands =
+      `<div class="act-sec cam-only"><h4>Hands</h4>` +
+      row('Open palm', 'Sculpt: move, fan, claw', 'open') +
+      row('Palm push / pull', 'Zoom in / out', 'open') +
+      row('Palm twist', 'Rotate', 'open') +
+      row('Point', 'Fly that way', 'point') +
+      row('Pinch + move', 'Drag', 'pinch') +
+      row('Three fingers', 'Shape + colour', 'three') +
+      row('Two hands', 'Zoom + rotate', 'two') +
+      row('Hold fist', 'Next scene', 'fist') +
+      row('Hold peace', 'Next palette', 'peace') +
+      row('Hold thumbs up', 'Fly mode', 'thumbs') +
+      `</div><div class="act-sec cam-only"><h4>Face & body</h4>` +
+      row('Turn head', 'Tilt the view') +
+      row('Open mouth', 'Glow') +
+      row('Dance', 'Energy') +
+      row('Hands above head', 'Hype burst') +
+      `</div>`;
+    const touch =
+      `<div class="act-sec"><h4>Touch</h4>` +
+      row('Drag', 'Pan (flick to glide)') +
+      row('Pinch / twist', 'Zoom / rotate') +
+      row('Tap scene number', 'Next scene') +
+      row('∞ Fly', 'Endless zoom') +
+      `</div>`;
+    const keys =
+      `<div class="act-sec"><h4>Keys & mouse</h4>` +
+      row('Drag / wheel', 'Pan / zoom') +
+      row('Shift + drag', 'Sculpt') +
+      row('Shift + wheel', 'Spread') +
+      row('Z', 'Fly mode (endless)') +
+      row('1–0  ← →', 'Scenes') +
+      row('P', 'Palette') +
+      row('Q E', 'Rotate') +
+      row('[ ]', 'Morph') +
+      row('C', 'Camera') +
+      row('R', 'Reset view') +
+      row('H', 'Hide all') +
+      row('?', 'Help') +
+      `</div>`;
+    el.innerHTML = hands + (this.device.phone ? touch : keys);
+    return el;
+  }
+
+  setActionsVisible(on: boolean) {
+    this.actions.classList.toggle('show', on);
+  }
+
+  /** Camera on: show the hand section and light up the gesture being made. */
+  setActionsCamera(on: boolean, gesture: string) {
+    this.actions.classList.toggle('cam-on', on);
+    if (gesture === this.actionGesture) return;
+    this.actionGesture = gesture;
+    this.actions.querySelectorAll<HTMLElement>('.act[data-g]').forEach((r) => r.classList.toggle('on', r.dataset.g === gesture));
   }
 
   setFly(on: boolean) {

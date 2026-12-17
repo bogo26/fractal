@@ -435,6 +435,7 @@ class App {
     this.controls.flow = s.flow;
     this.camera.options = { hands: s.hands, face: s.face, body: s.body };
     this.ui.setCamera(this.camera.running, s.showCamera);
+    this.ui.setActionsVisible(s.showActions);
     if (s.quality !== 'auto') {
       this.renderer.scale = QUALITY_SCALE[s.quality];
       this.renderer.resize();
@@ -652,6 +653,8 @@ class App {
       this.ui.setCameraStatus(this.camera.status || (this.camera.lastHands.length ? '' : 'Show your hands'));
       if (this.camera.lastHands.length) this.touch();
     }
+    const gs = this.camera.lastGestures;
+    this.ui.setActionsCamera(this.camera.running, !this.camera.running ? '' : gs.length >= 2 ? 'two' : gs[0] ?? '');
     this.ui.setMeter(a.level);
 
     const ctl = this.controls;

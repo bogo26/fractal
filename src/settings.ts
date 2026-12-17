@@ -13,6 +13,8 @@ export interface Settings {
   face: boolean;
   body: boolean;
   showCamera: boolean;
+  /** On-screen list of everything you can do. */
+  showActions: boolean;
   /** 0..1 */
   audioSmoothing: number;
   /** 0..1 */
@@ -40,6 +42,8 @@ export const DEFAULT_SETTINGS: Settings = {
   // Pose tracking is the heaviest model; phones skip it unless turned on.
   body: !IS_PHONE,
   showCamera: true,
+  // Phones have little room, so the list starts hidden there.
+  showActions: !IS_PHONE,
   // A little smoother than the original fixed values.
   audioSmoothing: 0.55,
   cameraSmoothing: 0.6,

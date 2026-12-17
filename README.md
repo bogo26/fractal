@@ -14,6 +14,7 @@ Endless fractals in the browser that dance to your music and follow your hands, 
 - **Adjustable smoothing** (Settings): *Sound smoothing* sets how fast levels and beat flashes rise and fall; *Camera smoothing* filters hand, head, mouth and body tracking with a One Euro filter (steady when you hold still, responsive when you move fast).
 - Auto quality, auto scene changes (timed and on drops), keyboard, mouse and touch controls.
 - **Phones**: touch drag / pinch / twist, mic or file audio (mobile browsers can't share tab audio), lighter tracking by default, portrait-friendly framing.
+- **Actions list** (Settings → Show actions list): an on-screen list of everything you can do; the hand section appears while the camera is on and lights up the gesture you are making. On by default on desktop, off on phones.
 - **Debug mode**: press `D` (or `` ` ``), or open with `?debug`. Shows FPS, render scale and buffers, audio bands / beat / BPM / spectrum, tracking state and gestures, live control values, plus sliders, freeze-time, fire beat/hype and "copy state".
 
 ## Run it
