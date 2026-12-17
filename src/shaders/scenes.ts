@@ -19,6 +19,8 @@ export interface SceneDef {
   endless?: boolean;
   /** The scene's own forward motion, in log-zoom per second (drives the speed effects). */
   flight?: number;
+  /** Pan limits [minX, maxX, minY, maxY] that keep the subject in view. */
+  panLimit?: [number, number, number, number];
 }
 
 // ---------------------------------------------------------------------------
@@ -74,11 +76,17 @@ void main() {
   gJulia = clamp(uShape.w * 0.6, 0.0, 0.6);
   gJC = 0.65 * vec3(sin(uTime * 0.13), cos(uTime * 0.11), sin(uTime * 0.07 + 1.0));
 
-  float yaw = uRot + uTime * 0.06 + uTilt.x * 1.2 + uPan.x;
-  float pitch = clamp(0.35 + uTilt.y * 0.9 + uPan.y, -1.3, 1.3);
-  float dist = 3.3 / clamp(uZoom, 0.5, 6.0);
-  vec3 ro = dist * vec3(cos(pitch) * sin(yaw), sin(pitch), cos(pitch) * cos(yaw));
-  vec3 ta = vec3(0.0);
+  // Fly mode skims just above the surface, circling and weaving over the poles forever.
+  float fd = uFlyDist * 0.32;
+  float yaw = uRot + uTime * 0.06 + uTilt.x * 1.2 + uPan.x + fd;
+  float pitch = clamp(0.35 + uTilt.y * 0.9 + uPan.y + uFly * 0.75 * sin(fd * 0.37), -1.3, 1.3);
+  float flyR = 1.52 + 0.12 * sin(fd * 0.61) - 0.05 * uBass;
+  float dist = mix(3.3 / clamp(uZoom, 0.5, 6.0), flyR / pow(clamp(uZoom, 0.5, 4.0), 0.05), uFly);
+  vec3 dir = vec3(cos(pitch) * sin(yaw), sin(pitch), cos(pitch) * cos(yaw));
+  vec3 ro = dist * dir;
+  // Look ahead along the flight and down into the surface.
+  vec3 ahead = normalize(vec3(cos(yaw), 0.0, -sin(yaw)));
+  vec3 ta = mix(vec3(0.0), ro + ahead * 0.55 - dir * 1.0, uFly);
   vec3 fw = normalize(ta - ro);
   vec3 rt = normalize(cross(vec3(0.0, 1.0, 0.0), fw));
   vec3 up = cross(fw, rt);
@@ -156,8 +164,8 @@ void main() {
   a = abs(a - 0.5 * sa);
 
   // Log-polar: moving along log(r) is an endless zoom into the centre.
-  float speed = 0.12 + 0.2 * uEnergy;
-  float lrRaw = log(r) - uTime * speed - uFlyDist;
+  // uTime already runs faster with the music, so this never jumps backwards.
+  float lrRaw = log(r) - uTime * 0.18 - uFlyDist;
   // Folding the repeat makes the seams between rings continuous.
   float lr = abs(mod(lrRaw, 0.9) - 0.45);
   vec2 p = vec2(a, lr) * (2.2 / uZoom) + uPan;
@@ -230,13 +238,17 @@ vec3 apoNormal(vec3 p, float e) {
 
 void main() {
   vec2 uv = screenUV();
-  gK = 1.15 + 0.12 * uMorph + 0.04 * sin(uTime * 0.13) + 0.03 * uBass + 0.09 * uShape.x + 0.1 * uShape.w;
+  gK = 1.15 + 0.12 * uMorph + 0.04 * sin(uTime * 0.13) + 0.012 * uLevel + 0.09 * uShape.x + 0.1 * uShape.w;
   gBox = vec3(sh(uShape.y, 0.82, 1.22), 1.0, sh(uShape.z, 0.82, 1.22));
 
-  float tt = uTime * (0.05 + 0.04 * uEnergy) + uFlyDist * 0.12;
+  // Always forward: uTime already speeds up with the music (multiplying it by the
+  // live energy made the flight lurch backwards whenever the music got quieter).
+  float tt = uTime * 0.07 + uFlyDist * 0.22;
   vec3 ro = vec3(0.6 * cos(tt * 1.3), 0.9 + 0.25 * sin(tt * 0.9), tt * 2.0);
-  ro.xy += uPan * 0.6;
-  vec3 fw = normalize(vec3(0.25 * sin(tt * 0.7) + uTilt.x * 0.8, -0.15 + uTilt.y * 0.6, 1.0));
+  ro.xy += uPan * 0.3;
+  // Look where the path is heading (its tangent), so it reads as flying in.
+  vec3 vel = vec3(-0.78 * sin(tt * 1.3), 0.225 * cos(tt * 0.9), 2.0);
+  vec3 fw = normalize(normalize(vel) + vec3(uTilt.x * 0.5, -0.12 + uTilt.y * 0.4, 0.0));
   vec3 upv = vec3(sin(uRot), cos(uRot), 0.0);
   vec3 rt = normalize(cross(upv, fw));
   vec3 up = cross(fw, rt);
@@ -279,7 +291,7 @@ void main() {
 const BASE: SceneDef[] = [
   { id: 'julia', name: 'Julia Bloom', cost: 2, frag: JULIA_DEEP, maxZoom: 1e28, panScale: 2.0, deep: { julia: true, homeX: 0, homeY: 0 }, endless: true },
   { id: 'bulb', name: 'Mandelbulb', cost: 4, frag: mandelbulb, maxZoom: 6 },
-  { id: 'kaleido', name: 'Kaleido Tunnel', cost: 1, frag: kaleido, maxZoom: 40, endless: true, flight: 0.15 },
+  { id: 'kaleido', name: 'Kaleido Tunnel', cost: 1, frag: kaleido, maxZoom: 2.5, endless: true, flight: 0.15 },
   { id: 'apollonian', name: 'Apollonian Cathedral', cost: 3, frag: apollonian, maxZoom: 4, endless: true, flight: 0.25 },
 ];
 

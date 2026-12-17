@@ -14,11 +14,37 @@ float segDist(vec2 p, float len) {
 }
 
 void main() {
-  vec2 uv = screenUV();
-  uv = rot2(uRot * 0.5) * uv;
-  uv = uv / uZoom + uPan * 0.25;
+  vec2 uv0 = screenUV();
+  float e = smoothstep(0.0, 1.0, uFly);
 
   float horizon = -0.42;
+  float spread = 0.38 + 0.32 * uMorph + 0.04 * sin(uTime * 0.21) + 0.22 * uShape.z;
+  float sway = 0.07 * sin(uTime * 0.7) + 0.12 * uTilt.x + 0.05 * uBass * sin(uTime * 3.1);
+  float lean = 0.32 * uShape.x;
+  float droop = 0.06 * uShape.w;
+  float ratio = 0.76 + 0.05 * uShape.y;
+  float len = 0.2;
+
+  // Fly mode: dive forever into the spiral point where each branch's outer child
+  // repeats the whole tree (the fixed point of tree -> child subtree). Zooming by one
+  // branch ratio while turning by one branch angle lands on the same picture again.
+  float phiF = spread + droop + sway;
+  float turn = phiF - lean;
+  mat2 B = ratio * rot2(turn);
+  vec2 cF = inverse(mat2(1.0) - B) * vec2(0.0, len);
+  float u = fract(uFlyDist * 0.3);
+  const float J = 5.0;     // branch level that fills the fly view
+  float kF = 0.15 / clamp(uZoom, 0.7, 2.5);
+  // Frame the spiral point low and to the left, so the canopy around it fills the view.
+  vec2 look = vec2(0.42, 0.2) + clamp(uPan * 0.25 * uZoom, -0.4, 0.4);
+  // Blend the camera (centre, log-scale, angle) between the whole tree and the dive.
+  vec2 centre = mix(uPan * 0.25 - vec2(0.0, horizon), cF + kF * pow(ratio, u) * (rot2(turn * u + uRot * 0.5) * look), e);
+  float scl = exp(mix(log(1.0 / uZoom), log(kF * pow(ratio, u)), e));
+  float ang = uRot * 0.5 + e * turn * u;
+  vec2 tp = centre + scl * (rot2(ang) * uv0);   // tree coordinates (root at the origin)
+  vec2 uv = tp + vec2(0.0, horizon);           // world coordinates
+  float shift = e * (J + u);                    // levels already dived through
+
   bool reflected = uv.y < horizon;
   vec2 q = uv;
   if (reflected) {
@@ -27,44 +53,46 @@ void main() {
     q.x += 0.006 * sin(q.y * 90.0 + uTime * 3.0) * (0.5 + uBass);
   }
 
-  // Background: night sky gradient + stars.
-  vec3 col = mix(pal(0.62) * 0.05, pal(0.15) * 0.12, smoothstep(horizon, 0.6, q.y));
-  vec2 sg = floor(q * 140.0);
+  // Background: night sky gradient + stars (stars stay screen-sized while flying).
+  vec3 col = mix(pal(0.62) * 0.05, pal(0.15) * 0.12, smoothstep(horizon, 0.6, mix(q.y, 0.1 + 0.3 * uv0.y, e)));
+  vec2 sg = floor(mix(q, uv0, e) * 140.0);
   float star = step(0.995, hash12(sg)) * (0.5 + 0.5 * sin(uTime * 2.0 + hash12(sg + 3.0) * 40.0));
   col += star * 0.6 * (0.6 + uHigh);
 
   // Tree, root on the horizon.
   vec2 p = q - vec2(0.0, horizon);
-  float px = 1.0 / (unitPx() * uZoom);
-  float spread = 0.38 + 0.32 * uMorph + 0.04 * sin(uTime * 0.21) + 0.22 * uShape.z;
-  float sway = 0.07 * sin(uTime * 0.7) + 0.12 * uTilt.x + 0.05 * uBass * sin(uTime * 3.1);
-  float lean = 0.32 * uShape.x;
-  float droop = 0.06 * uShape.w;
-  float ratio = 0.76 + 0.05 * uShape.y;
-  float len = 0.2;
+  float px = scl / unitPx();
   float s = 1.0;
   float tip = 1e9;
+  float blossom = 0.0;
+  const float D = 15.0;    // levels drawn below the view while flying (faded out before the cut)
   // More branch levels as you zoom in, so the canopy never runs out of twigs.
-  int levels = int(clamp(13.0 + log(max(uZoom, 1.0)) / log(1.0 / ratio), 13.0, 48.0));
+  int levelsN = int(clamp(13.0 + log(max(uZoom, 1.0)) / log(1.0 / ratio), 13.0, 48.0));
+  int levels = e > 0.0 ? max(levelsN, int(J + D + 2.0)) : levelsN;
   for (int i = 0; i < 48; i++) {
     if (i >= levels) break;
     float fi = float(i);
-    float w = 0.012 * pow(0.78, fi);
+    float rel = fi - shift;
+    // While flying, widths shrink exactly with the branches, so the dive repeats seamlessly.
+    float w = mix(0.012 * pow(0.78, fi), 0.6 * 0.012 * kF * pow(ratio, fi - J), e);
+    float fade = mix(1.0, smoothstep(D, D - 4.0, rel), e) * clamp(1.0 - rel * 0.04, 0.25, 1.2);
     float d = segDist(p, len) / s - w;
-    float hueI = fi * (0.07 + 0.03 * uShape.y) + uTime * 0.02;
-    col += pal(hueI) * exp(-max(d, 0.0) / (px * 1.2)) * 0.9 * (1.0 - fi * 0.04);
-    col += pal(hueI + 0.1) * exp(-max(d, 0.0) / (px * 18.0)) * 0.05 * (0.6 + uMid + uIntensity);
+    float hueI = rel * (0.07 + 0.03 * uShape.y) + uTime * 0.02;
+    col += pal(hueI) * exp(-max(d, 0.0) / (px * 1.2)) * 0.9 * fade;
+    col += pal(hueI + 0.1) * exp(-max(d, 0.0) / (px * 18.0)) * 0.05 * (0.6 + uMid + uIntensity) * fade;
     // Climb to the branch end, mirror for the two children, rotate into the child's frame.
     p.y -= len;
     p = rot2(lean) * p;
     p.x = abs(p.x);
-    p = rot2(-(spread + droop * fi + sway * (1.0 + fi * 0.3))) * p;
+    p = rot2(-mix(spread + droop * fi + sway * (1.0 + fi * 0.3), phiF, e)) * p;
     p /= ratio;
     s /= ratio;
     if (i == levels - 1) tip = length(p) / s;
+    // Flying: blossoms open on the twigs a few levels below the view.
+    blossom += exp(-length(p) / s / (px * (2.5 + 6.0 * uBeat))) * smoothstep(D - 9.0, D - 7.0, rel) * smoothstep(D - 3.0, D - 5.0, rel);
   }
   // Blossoms at the tips, flaring on beats.
-  float bloom = exp(-tip / (px * (3.0 + 8.0 * uBeat)));
+  float bloom = mix(exp(-tip / (px * (3.0 + 8.0 * uBeat))), min(blossom * 0.5, 1.5), e);
   col += pal(0.85 + uHigh * 0.3) * bloom * (0.5 + 1.5 * uBeat + 0.6 * uIntensity);
 
   if (reflected) {
@@ -72,7 +100,7 @@ void main() {
     col += pal(0.6) * 0.02;
   }
   // Mist on the waterline.
-  col += pal(0.5) * exp(-abs(uv.y - horizon) * 30.0) * 0.08 * (1.0 + uLevel);
+  col += pal(0.5) * exp(-abs(uv.y - horizon) * 30.0) * 0.08 * (1.0 + uLevel) * (1.0 - e);
   outColor = vec4(col, 1.0);
 }
 `;
@@ -83,7 +111,7 @@ void main() {
 // Sculpt: x = tilt the fold axes, y = unfold the imaginary part, spread / claw = Celtic variant.
 // ---------------------------------------------------------------------------
 const inferno = COMMON + /* glsl */ `
-float gFx, gFy, gCeltic;
+float gFx, gFy, gCeltic, gLoop, gFlyCol;
 mat2 gFr, gFri;
 
 // One Burning Ship sample: returns colour, accumulates a trap for the haze.
@@ -107,6 +135,11 @@ vec3 ship(vec2 c, inout float trap) {
   float sn = n - log2(log2(r2)) + 4.0;
   float t = clamp(sn / 150.0, 0.0, 1.0);
   float ls = log(max(sn, 1.0));
+  // Flying: the little ships take ~3x the steps of the big one, so divide the count
+  // by 3 per loop dived and the colours carry on from one ship to the next.
+  float sf = sn * exp(-1.0986 * gLoop);
+  t = mix(t, clamp(sf / 150.0, 0.0, 1.0), gFlyCol);
+  ls = mix(ls, log(max(sf, 1.0)), gFlyCol);
   // Fire ramp (black → red → orange → gold), tinted by the active palette.
   float heat = pow(t, 1.7);
   vec3 fire = vec3(1.5, 0.5, 0.12) * heat * 2.4 + vec3(1.0, 0.85, 0.6) * pow(t, 6.0) * 1.4;
@@ -133,7 +166,6 @@ void main() {
   vec2 center = m < 1.0 ? mix(a0, a1, smoothstep(0.0, 1.0, m)) : mix(a1, a2, smoothstep(1.0, 2.0, m));
   float breathe = 1.0 + 0.35 * sin(uTime * 0.05);
   float scale = 0.09 / (uZoom * breathe);
-  vec2 c = center + uPan * 0.05 + vec2(uv.x, -uv.y) * scale;
 
   // Sculpt, kept gentle: this fleet lives on a knife edge of the fractal.
   // x tilts the fold axes, y unfolds the imaginary part, spread / claw blend in the Celtic variant.
@@ -143,10 +175,45 @@ void main() {
   gFri = rot2(-0.003 * uShape.x);
   gCeltic = clamp(0.5 * max(uShape.z, 0.0) + uShape.w, 0.0, 1.0);
 
-  // Two samples per pixel calm the sparkle of the finest spires.
-  float px = scale / unitPx();
   float trap = 1e9;
-  vec3 col = 0.5 * (ship(c + vec2(0.25, 0.25) * px, trap) + ship(c - vec2(0.25, 0.25) * px, trap));
+  vec3 col;
+  float e = smoothstep(0.0, 1.0, uFly);
+  gFlyCol = e;
+  if (e <= 0.0) {
+    vec2 c = center + uPan * 0.05 + vec2(uv.x, -uv.y) * scale;
+    // Two samples per pixel calm the sparkle of the finest spires.
+    float px = scale / unitPx();
+    gLoop = 0.0;
+    col = 0.5 * (ship(c + vec2(0.25, 0.25) * px, trap) + ship(c - vec2(0.25, 0.25) * px, trap));
+  } else {
+    // Fly mode: dive from the whole ship into the little ship at -1.75 on its mast,
+    // which is a (stretched) copy of the whole ship, then carry on into its copy, forever.
+    // The last part of each dive cross-fades into the next, hiding where the copy differs.
+    const float LAM = 0.0161973;          // size of the little ship
+    const float KY = 1.5;                 // it is a bit taller than the big one
+    vec2 fix = vec2((-1.75 - 0.25 * LAM) / (1.0 - LAM), 0.0);
+    vec2 home = vec2(-0.55, -0.55);
+    float s0 = 2.4 / clamp(uZoom, 0.7, 2.0);
+    float u = fract(uFlyDist * 0.12);
+    vec2 look = clamp(uPan * 0.05 / scale, -0.5, 0.5);
+    vec2 q = vec2(uv.x, -uv.y) + vec2(look.x, -look.y);
+    vec3 cols[2];
+    float ws = smoothstep(0.78, 1.0, u);
+    for (int L = 0; L < 2; L++) {
+      float ul = u - float(L);
+      if (L == 1 && ws <= 0.0) { cols[1] = vec3(0.0); break; }
+      vec2 sc = vec2(pow(LAM, ul), pow(LAM * KY, ul));
+      vec2 cen = fix + sc * (home - fix);
+      vec2 cL = cen + q * s0 * sc;
+      float px = s0 * sc.x / unitPx();
+      gLoop = ul;
+      cols[L] = ship(cL + vec2(0.3, -0.2) * px, trap);
+    }
+    vec3 fly = mix(cols[0], cols[1], ws);
+    vec2 cN = center + uPan * 0.05 + vec2(uv.x, -uv.y) * scale;
+    gLoop = 0.0;
+    col = e >= 1.0 ? fly : mix(ship(cN, trap), fly, e);
+  }
   col *= 0.7 + 0.5 * uIntensity + 0.5 * uBeat;
   col += pal(0.1) * exp(-trap * 200.0) * 0.15 * (uMid + 0.2);
 
@@ -181,6 +248,13 @@ vec3 tiling(vec2 z, float P, float rr, float R) {
   float cx = cb / sqrt(cb * cb - sa * sa);
   float cr = sqrt(cx * cx - 1.0);
 
+  // Fly mode: glide endlessly along a mirror line of the tiling. Moving by 4x the distance
+  // from a P-fold centre to the next right-angle corner is a symmetry of the tiling,
+  // so the flight wraps there without a seam.
+  float T = 8.0 * atanh(cx - cr);
+  float tau = tanh(0.5 * mod(uFlyDist * 0.55, T));
+  z = cdiv(z + vec2(tau, 0.0), vec2(1.0, 0.0) + tau * z);
+
   float inv = 0.0;
   for (int i = 0; i < 40; i++) {
     bool changed = false;
@@ -209,8 +283,11 @@ vec3 tiling(vec2 z, float P, float rr, float R) {
   float lineE = exp(-dEdge * conf * 0.9);
   float lineS = exp(-dSpoke * conf * (2.2 - 1.2 * uShape.w));
 
-  float parity = mod(inv, 2.0);
-  float hue = inv * 0.045 + uTime * 0.02;
+  // Flying: colour from where the pixel is on screen instead of from the fold count,
+  // which changes when the flight wraps (so the colours never pop).
+  float fe = smoothstep(0.0, 1.0, uFly);
+  float parity = mix(mod(inv, 2.0), 0.5 + 0.5 * sin(rr * 7.0 - uTime * 0.3), fe);
+  float hue = mix(inv * 0.045, rr * 0.45, fe) + uTime * 0.02;
   vec3 tile = pal(hue + parity * 0.5) * (0.22 + 0.3 * parity) * (0.7 + 0.6 * uLevel);
   // Each tile breathes: a radial gradient from its centre, plus a ring ornament.
   float lz = length(z);
@@ -227,7 +304,8 @@ vec3 tiling(vec2 z, float P, float rr, float R) {
 void main() {
   vec2 uv = screenUV();
   uv += uTilt * 0.08 * dot(uv, uv);
-  float R = 0.48 * uZoom;
+  // Flying: the disk grows past the screen edges, so you're inside it.
+  float R = 0.48 * uZoom * (1.0 + 0.9 * smoothstep(0.0, 1.0, uFly));
   vec2 z = uv / R;
   float rr = length(z);
 
@@ -306,6 +384,22 @@ void main() {
   float dist = 8.5 * max(boxSize / 7.33, 0.75) / clamp(uZoom, 0.4, 8.0);
   vec3 ro = dist * vec3(cos(pitch) * sin(yaw), sin(pitch), cos(pitch) * cos(yaw));
   vec3 fw = normalize(-ro);
+  // Fly mode: skim low over the rooftops, circling the city forever, looking ahead and down.
+  float e = smoothstep(0.0, 1.0, uFly);
+  if (e > 0.0) {
+    float fa = uFlyDist * 0.16 + uRot + uPan.x * 0.5;
+    // The box's top face sits at 2x the fold limit; fly just above it.
+    float fr = gFold * (1.0 + 0.3 * sin(uFlyDist * 0.07));
+    float fh = gFold * (2.3 + 0.12 * sin(uFlyDist * 0.11)) / pow(clamp(uZoom, 0.6, 3.0), 0.05);
+    vec3 roF = vec3(fr * cos(fa), fh, fr * sin(fa));
+    vec3 ahead = vec3(-sin(fa), 0.0, cos(fa));
+    vec3 fwF = normalize(ahead + vec3(0.0, -0.75 + uTilt.y * 0.5 + clamp(uPan.y, -0.5, 0.5), 0.0) - 0.25 * normalize(roF * vec3(1.0, 0.0, 1.0)) + vec3(uTilt.x * 0.4));
+    // Swing up and over (rather than through the towers) as fly mode starts and stops.
+    vec3 mid = normalize(mix(ro, roF, e)) * mix(length(ro), length(roF), e);
+    mid.y = max(mid.y, mix(ro.y, roF.y, e));
+    ro = mid;
+    fw = normalize(mix(fw, fwF, e));
+  }
   vec3 rt = normalize(cross(vec3(0.0, 1.0, 0.0), fw));
   vec3 up = cross(fw, rt);
   vec3 rd = normalize(uv.x * rt + uv.y * up + 1.5 * fw);
@@ -347,8 +441,8 @@ void main() {
 `;
 
 export const SCENES_2: SceneDef[] = [
-  { id: 'forest', name: 'Neon Forest', cost: 2, frag: forest, maxZoom: 2e4, panScale: 4 },
-  { id: 'inferno', name: 'Burning Armada', cost: 2, frag: inferno, maxZoom: 3e3, panScale: 1.8 },
+  { id: 'forest', name: 'Neon Forest', cost: 2, frag: forest, maxZoom: 60, panScale: 4, panLimit: [-2.4, 2.4, -2, 1.8] },
+  { id: 'inferno', name: 'Burning Armada', cost: 2, frag: inferno, maxZoom: 3e3, panScale: 1.8, panLimit: [-30, 30, -30, 30] },
   { id: 'hyperbolic', name: 'Hyperbolic Escher', cost: 1, frag: hyperbolic, maxZoom: 30 },
   { id: 'mandelbox', name: 'Mandelbox Metropolis', cost: 4, frag: mandelbox, maxZoom: 8 },
 ];

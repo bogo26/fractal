@@ -65,6 +65,8 @@ class App {
   private fly = false;
   /** Forward speed in log-zoom per second (set each frame from speed, music and beats). */
   private flyRate = 0;
+  /** 0..1, eases fly mode in and out so scenes glide between their normal and flying views. */
+  private flySm = 0;
   /** Fly-only distance, for scenes that move on their own (tunnels, cathedral). */
   private flyDist = 0;
   /** Total travel, in log-zoom units, for the flying dust. */
@@ -410,10 +412,6 @@ class App {
     this.fly = on;
     this.autopilot = false;
     this.diveState = 'off';
-    if (on && !SCENES[this.scene].endless) {
-      const i = SCENES.findIndex((d) => d.id === 'tunnel');
-      this.selectScene(i >= 0 ? i : SCENES.findIndex((d) => d.endless), 'gesture');
-    }
     this.ui.setFly(on);
     this.ui.toast(on ? 'Fly mode: endless zoom. Steer to look around (Z to stop)' : 'Fly mode off', false, 2000);
   }
@@ -677,9 +675,20 @@ class App {
     if (!this.debug.freezeTime) this.time += dt * this.settings.speed * (0.7 + 0.9 * energy);
     // Fly speed: steady forward motion that surges with the music and on every beat.
     const beatNow = Math.min(1, a.beat + this.hype * 0.6);
-    this.flyRate = 0.75 * this.settings.speed * (0.7 + 0.6 * energy) + 0.9 * beatNow;
+    // Eased, so beats surge the flight instead of jolting it.
+    const flyGoal = 0.75 * this.settings.speed * (0.7 + 0.6 * energy) + 0.6 * beatNow;
+    this.flyRate += (flyGoal - this.flyRate) * (1 - Math.exp(-dt * 2.5));
+    this.flySm += ((this.fly ? 1 : 0) - this.flySm) * (1 - Math.exp(-dt * 1.4));
     if (this.fly) this.flyDist += this.flyRate * dt;
     ctl.step(dt);
+    // Scenes with a subject in one place keep it on screen however you drag.
+    const lim = SCENES[this.scene].panLimit;
+    if (lim) {
+      ctl.target.panX = clamp(ctl.target.panX, lim[0], lim[1]);
+      ctl.target.panY = clamp(ctl.target.panY, lim[2], lim[3]);
+      ctl.value.panX = clamp(ctl.value.panX, lim[0], lim[1]);
+      ctl.value.panY = clamp(ctl.value.panY, lim[2], lim[3]);
+    }
     this.loopShift = 0;
     const sceneUniforms = this.updateDeep(dt, idle, a.mid);
 
@@ -689,7 +698,8 @@ class App {
     let warp = lz - this.prevLogZoom + this.loopShift;
     this.prevLogZoom = lz;
     if (Math.abs(warp) > 0.5) warp = 0;
-    if (def.flight) warp += (def.flight * this.settings.speed * (0.7 + 0.9 * energy) + (this.fly ? this.flyRate : 0)) * dt;
+    if (def.flight) warp += def.flight * this.settings.speed * (0.7 + 0.9 * energy) * dt;
+    if (this.fly && !def.deep) warp += this.flyRate * dt;
     this.flyPos += warp;
     this.speedSm += (Math.abs(warp) / dt - this.speedSm) * (1 - Math.exp(-dt * 3));
 
@@ -700,7 +710,6 @@ class App {
       const drop = a.active && a.bass > 0.85 && this.slowLevel < 0.4 && sinceChange > 20;
       if (sinceChange > (this.fly ? 40 : AUTO_SCENE_EVERY) || drop) {
         let next = (this.scene + 1) % SCENES.length;
-        if (this.fly) while (!SCENES[next].endless) next = (next + 1) % SCENES.length;
         this.selectScene(next, 'auto');
         if (Math.random() < 0.35) this.nextPalette('auto');
       }
@@ -755,6 +764,7 @@ class App {
         uStirAmt: st.amt,
         uFlow: this.settings.flow,
         uFlyDist: this.flyDist,
+        uFly: this.flySm,
         uSpeed: Math.min(this.speedSm, 3),
       },
     });
