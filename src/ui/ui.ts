@@ -9,6 +9,9 @@ export interface UIHandlers {
   nextPalette: () => void;
   audio: (kind: AudioSourceKind | 'off', file?: File) => void;
   toggleCamera: () => void;
+  toggleLargeCamera: () => void;
+  /** `width` is a share of the window width; `done` when the drag ends. */
+  resizeCamera: (width: number, done: boolean) => void;
   toggleAuto: () => void;
   toggleFly: () => void;
   settingsChanged: (s: Settings) => void;
@@ -31,8 +34,10 @@ export class UI {
   root: HTMLElement;
   hud: HTMLElement;
   camCanvas: HTMLCanvasElement;
+  cameraOn = false;
   private camStatus: HTMLElement;
   private camBox: HTMLElement;
+  private camSizeBtn: HTMLButtonElement;
   private sceneName: HTMLElement;
   private sceneSub: HTMLElement;
   private sceneBtns: HTMLButtonElement[] = [];
@@ -189,14 +194,16 @@ export class UI {
     this.buildPanel();
     this.hud.append(this.panel);
 
-    // Camera preview.
+    // Camera preview. It sits beside the HUD, not in it, so the large view can stay when the HUD fades.
     this.camBox = h('div', 'cam glass');
     this.camCanvas = h('canvas');
     this.camCanvas.width = 320;
     this.camCanvas.height = 240;
     this.camStatus = h('div', 'status');
-    this.camBox.append(this.camCanvas, this.camStatus);
-    this.hud.append(this.camBox);
+    this.camSizeBtn = h('button', 'cam-size');
+    this.bindCameraResize();
+    this.camBox.append(this.camCanvas, this.camStatus, this.camSizeBtn);
+    container.insertBefore(this.camBox, this.hud);
 
     this.actions = this.buildActions();
     this.hud.append(this.actions);
@@ -285,7 +292,7 @@ export class UI {
     qrow.append(qbtns);
     p.append(qrow);
 
-    const toggle = (key: 'autoScenes' | 'artPalette' | 'hands' | 'face' | 'body' | 'showCamera' | 'showActions', label: string) => {
+    const toggle = (key: 'autoScenes' | 'artPalette' | 'hands' | 'face' | 'body' | 'showCamera' | 'largeCamera' | 'showActions', label: string) => {
       const l = h('label', 'toggle', `<span>${label}</span>`);
       const inp = h('input');
       inp.type = 'checkbox';
@@ -293,6 +300,8 @@ export class UI {
       inp.dataset.key = key;
       inp.onchange = () => {
         s[key] = inp.checked;
+        // Asking for the large view means you want to see it.
+        if (key === 'largeCamera' && s.largeCamera) s.showCamera = true;
         this.handlers.settingsChanged(s);
         if (key === 'autoScenes') this.setAuto(s.autoScenes);
         if (key === 'showActions') this.setActionsVisible(s.showActions);
@@ -310,6 +319,7 @@ export class UI {
     toggle('face', 'Face & head');
     toggle('body', 'Body movement');
     toggle('showCamera', 'Show camera preview');
+    toggle('largeCamera', 'Large camera view (stays on screen)');
 
     // Reset everything. Asks for a second tap so a stray tap can't wipe your setup.
     const resetAll = h('button', 'btn reset-all', `${icons.reset}<span>Reset all to defaults</span>`);
@@ -406,6 +416,7 @@ export class UI {
         <span><kbd>T</kbd></span><span>Tap a beat</span>
         <span><kbd>A</kbd></span><span>Auto-change scenes</span>
         <span><kbd>C</kbd></span><span>Camera on/off</span>
+        <span><kbd>V</kbd></span><span>Large camera view, always on screen (drag its corner button to resize)</span>
         <span><kbd>R</kbd></span><span>Reset view</span>
         <span><kbd>H</kbd></span><span>Hide the interface</span>
         <span><kbd>D</kbd> <kbd>\`</kbd></span><span>Debug mode (also <code>?debug</code> in the URL)</span>
@@ -511,6 +522,7 @@ export class UI {
   toggleHidden() {
     this.hidden = !this.hidden;
     this.hud.style.display = this.hidden ? 'none' : '';
+    this.camBox.style.display = this.hidden ? 'none' : '';
   }
 
   private poke() {
@@ -542,9 +554,62 @@ export class UI {
     this.meterBar.style.height = `${Math.round(Math.min(1, level) * 100)}%`;
   }
 
-  setCamera(on: boolean, showPreview: boolean) {
+  /** Camera on or starting up. */
+  setCamera(on: boolean) {
+    this.cameraOn = on;
     this.camBtn.classList.toggle('active', on);
-    this.camBox.classList.toggle('show', on && showPreview);
+    this.camBox.classList.toggle('show', on && this.settings.showCamera);
+  }
+
+  /** Tap the corner button to switch size, or drag it to resize. */
+  private bindCameraResize() {
+    const b = this.camSizeBtn;
+    let start: { id: number; x: number; y: number; w: number } | null = null;
+    let dragged = false;
+    b.addEventListener('pointerdown', (e) => {
+      if (start || e.button !== 0) return;
+      start = { id: e.pointerId, x: e.clientX, y: e.clientY, w: this.camCanvas.clientWidth };
+      dragged = false;
+      b.setPointerCapture(e.pointerId);
+    });
+    b.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== start?.id) return;
+      const dx = e.clientX - start.x, dy = e.clientY - start.y;
+      if (!dragged && Math.hypot(dx, dy) < 8) return;
+      dragged = true;
+      // The box is pinned at its bottom-left, so its corner slides along the picture's diagonal.
+      const aspect = this.camCanvas.width / this.camCanvas.height;
+      const wanted = start.w + (aspect * (dx * aspect - dy)) / (aspect * aspect + 1);
+      this.handlers.resizeCamera(Math.min(1, Math.max(110, wanted) / window.innerWidth), false);
+    });
+    const end = (e: PointerEvent) => {
+      if (e.pointerId !== start?.id) return;
+      start = null;
+      if (!dragged) return;
+      // Store the size actually shown, which the window may have limited.
+      this.handlers.resizeCamera(this.camCanvas.clientWidth / window.innerWidth, true);
+    };
+    b.addEventListener('pointerup', end);
+    b.addEventListener('pointercancel', end);
+    b.onclick = (e) => {
+      // A drag also ends in a click; keyboard clicks (detail 0) are always a tap.
+      if (dragged && e.detail !== 0) return;
+      this.handlers.toggleLargeCamera();
+    };
+  }
+
+  setCameraView(showPreview: boolean, large: boolean) {
+    this.camBox.classList.toggle('show', this.cameraOn && showPreview);
+    this.camBox.classList.toggle('large', large);
+    const width = this.settings.cameraWidth;
+    this.camBox.classList.toggle('sized', width > 0);
+    this.camBox.style.setProperty('--cam-width', `${width * 100}vw`);
+    this.camSizeBtn.innerHTML = large ? icons.shrink : icons.enlarge;
+    this.camSizeBtn.title = large ? 'Small camera view (V). Drag to resize' : 'Large camera view, always on screen (V). Drag to resize';
+    this.camSizeBtn.setAttribute('aria-label', 'Large camera view');
+    this.camSizeBtn.setAttribute('aria-pressed', String(large));
+    this.syncToggle('showCamera', showPreview);
+    this.syncToggle('largeCamera', large);
   }
 
   setCameraStatus(text: string) {
@@ -594,6 +659,7 @@ export class UI {
       row('Q E', 'Rotate') +
       row('[ ]', 'Morph') +
       row('C', 'Camera') +
+      row('V', 'Large camera view') +
       row('R', 'Reset view') +
       row('H', 'Hide all') +
       row('?', 'Help') +
@@ -658,7 +724,12 @@ export class UI {
 
   setAuto(on: boolean) {
     this.autoBtn.classList.toggle('active', on);
-    const inp = this.panel.querySelector<HTMLInputElement>('input[data-key="autoScenes"]');
+    this.syncToggle('autoScenes', on);
+  }
+
+  /** Keep a settings switch in step when its value changes elsewhere. */
+  private syncToggle(key: keyof Settings, on: boolean) {
+    const inp = this.panel.querySelector<HTMLInputElement>(`input[data-key="${key}"]`);
     if (inp) inp.checked = on;
   }
 

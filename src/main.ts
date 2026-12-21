@@ -108,6 +108,8 @@ class App {
         nextPalette: () => this.nextPalette('ui'),
         audio: (kind, file) => void this.setAudio(kind, file),
         toggleCamera: () => void this.toggleCamera(),
+        toggleLargeCamera: () => this.toggleLargeCamera(),
+        resizeCamera: (width, done) => this.resizeCamera(width, done),
         toggleAuto: () => this.toggleAuto(),
         toggleFly: () => this.toggleFly(),
         settingsChanged: (s) => this.applySettings(s),
@@ -153,7 +155,7 @@ class App {
     this.ui.setScene(this.scene, SCENES[this.scene].name, this.palettes[this.paletteIndex].name);
     this.applyHandMode();
     this.ui.setAuto(this.settings.autoScenes);
-    this.ui.setCamera(false, this.settings.showCamera);
+    this.ui.setCamera(false);
 
     this.bindInput();
     this.applySettings(this.settings);
@@ -401,19 +403,40 @@ class App {
   private async toggleCamera() {
     if (this.camera.running) {
       this.camera.stop();
-      this.ui.setCamera(false, this.settings.showCamera);
+      this.ui.setCamera(false);
       return;
     }
-    this.ui.setCamera(true, this.settings.showCamera);
+    this.ui.setCamera(true);
     try {
       await this.camera.start((msg) => this.ui.setCameraStatus(msg));
       this.ui.toast('Camera on. Press ? to see the gestures.');
     } catch (e) {
       this.camera.stop();
-      this.ui.setCamera(false, this.settings.showCamera);
+      this.ui.setCamera(false);
       const err = e as Error;
       this.ui.toast(err.name === 'NotAllowedError' ? 'Camera permission was not given.' : `Camera failed: ${err.message}`, true, 6000);
     }
+  }
+
+  /** Enlarge the camera preview and keep it on screen, or go back to the small one. */
+  private toggleLargeCamera() {
+    const s = this.settings;
+    s.largeCamera = !s.largeCamera;
+    if (s.largeCamera) s.showCamera = true;
+    this.ui.setCameraView(s.showCamera, s.largeCamera);
+    saveSettings(s);
+    if (!this.ui.cameraOn) {
+      this.ui.toast(`Large camera view ${s.largeCamera ? 'on. Press C to start the camera.' : 'off'}`, false, 2000);
+    }
+  }
+
+  /** Dragging the preview's corner: any size you pull it to becomes the large view. */
+  private resizeCamera(width: number, done: boolean) {
+    const s = this.settings;
+    s.cameraWidth = width;
+    s.largeCamera = true;
+    this.ui.setCameraView(s.showCamera, true);
+    if (done) saveSettings(s);
   }
 
   /** Fly mode: an endless forward flight that keeps going while you steer and sculpt. */
@@ -440,7 +463,7 @@ class App {
     this.camera.gestureSpeed = s.gestureSpeed;
     this.controls.flow = s.flow;
     this.camera.options = { hands: s.hands, face: s.face, body: s.body };
-    this.ui.setCamera(this.camera.running, s.showCamera);
+    this.ui.setCameraView(s.showCamera, s.largeCamera);
     this.ui.setActionsVisible(s.showActions);
     if (s.quality !== 'auto') {
       this.renderer.scale = QUALITY_SCALE[s.quality];
@@ -624,6 +647,7 @@ class App {
       else if (k === 'z' || k === 'Z') this.toggleFly();
       else if (k === 'p' || k === 'P') this.nextPalette('key');
       else if (k === 'c' || k === 'C') void this.toggleCamera();
+      else if (k === 'v' || k === 'V') this.toggleLargeCamera();
       else if (k === 'a' || k === 'A') this.toggleAuto();
       else if (k === 'f' || k === 'F') this.toggleFullscreen();
       else if (k === 'h' || k === 'H') this.ui.toggleHidden();
@@ -655,7 +679,7 @@ class App {
     this.camera.update(dt, this.clock);
     this.camera.stepStir(dt, this.clock);
     if (this.camera.running) {
-      this.camera.drawOverlay(this.ui.camCanvas);
+      this.camera.drawOverlay(this.ui.camCanvas, this.settings.largeCamera ? 640 : 320);
       this.ui.setCameraStatus(this.camera.status || (this.camera.lastHands.length ? '' : 'Show your hands'));
       if (this.camera.lastHands.length) this.touch();
     }
