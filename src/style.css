@@ -248,17 +248,40 @@ input[type='range']::-moz-range-thumb {
 
 /* Camera preview */
 .cam {
-  position: absolute;
+  position: fixed;
   left: 18px;
   bottom: 80px;
   display: none;
   flex-direction: column;
   overflow: hidden;
   padding: 0;
+  transition: opacity 0.6s ease;
 }
 .cam.show { display: flex; }
-.cam canvas { width: 220px; height: 165px; display: block; }
+.cam canvas { --aspect: 1.3333; width: 220px; height: auto; aspect-ratio: var(--aspect); display: block; }
 .cam .status { font-size: 11px; padding: 6px 10px; color: var(--muted); min-height: 26px; }
+.cam-size {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  background: var(--glass);
+  transition: opacity 0.6s ease, background 0.15s;
+}
+.cam-size:hover { background: rgba(255, 95, 180, 0.35); }
+.cam-size svg { width: 16px; height: 16px; }
+@media (pointer: coarse) { .cam-size { top: 0; right: 0; width: 44px; height: 44px; } }
+/* Large view: as big as fits above the dock, and it stays when the interface fades. */
+.cam.large canvas { width: min(640px, 45vw, calc((100vh - 190px) * var(--aspect))); }
+/* Phones held sideways: use the height up to the top edge. */
+@media (max-height: 480px) { .cam.large canvas { width: min(45vw, calc((100vh - 118px) * var(--aspect))); } }
+body.idle .cam:not(.large) { opacity: 0; }
+body.idle .cam-size { opacity: 0; }
+body.idle .cam * { cursor: none; }
 
 /* Toasts */
 .toasts {
@@ -383,8 +406,10 @@ input[type='range']::-moz-range-thumb {
   .meter { display: none; }
   .panel { right: 8px; left: 8px; width: auto; bottom: calc(74px + env(safe-area-inset-bottom)); }
   .cam { left: 10px; bottom: calc(74px + env(safe-area-inset-bottom)); }
-  .cam canvas { width: 132px; height: 99px; }
-  .cam .status { font-size: 10px; max-width: 132px; }
+  .cam canvas { width: 132px; }
+  .cam.large canvas { width: min(100vw - 20px, 42vh * var(--aspect)); }
+  .cam .status { font-size: 10px; }
+  .cam:not(.large) .status { max-width: 132px; }
   .now-playing { max-width: calc(100vw - 36px); }
   .modal { padding: 20px; }
   .welcome h1 { font-size: 26px; }

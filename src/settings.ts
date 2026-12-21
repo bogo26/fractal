@@ -13,6 +13,8 @@ export interface Settings {
   face: boolean;
   body: boolean;
   showCamera: boolean;
+  /** Enlarged camera preview that stays on screen when the interface fades. */
+  largeCamera: boolean;
   /** On-screen list of everything you can do. */
   showActions: boolean;
   /** 0..1 */
@@ -42,6 +44,7 @@ export const DEFAULT_SETTINGS: Settings = {
   // Pose tracking is the heaviest model; phones skip it unless turned on.
   body: !IS_PHONE,
   showCamera: true,
+  largeCamera: false,
   // Phones have little room, so the list starts hidden there.
   showActions: !IS_PHONE,
   // A little smoother than the original fixed values.

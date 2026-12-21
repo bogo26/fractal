@@ -548,10 +548,19 @@ export class CameraController {
     }
   }
 
-  /** Draw the mirrored preview with landmarks into a small canvas. */
-  drawOverlay(canvas: HTMLCanvasElement) {
+  /** Draw the mirrored preview with landmarks. `size` is the canvas's longer side in pixels. */
+  drawOverlay(canvas: HTMLCanvasElement, size: number) {
+    // Follow the camera's own shape: phones held upright give a portrait picture.
+    const aspect = this.video.videoWidth && this.video.videoHeight ? this.video.videoWidth / this.video.videoHeight : 4 / 3;
+    const w = Math.round(aspect >= 1 ? size : size * aspect);
+    const h = Math.round(aspect >= 1 ? size / aspect : size);
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+      canvas.style.setProperty('--aspect', String(w / h));
+    }
+    const k = size / 320;
     const g = canvas.getContext('2d')!;
-    const w = canvas.width, h = canvas.height;
     g.save();
     g.clearRect(0, 0, w, h);
     g.translate(w, 0);
@@ -562,12 +571,12 @@ export class CameraController {
     const dot = (p: NormalizedLandmark, r: number, color: string) => {
       g.fillStyle = color;
       g.beginPath();
-      g.arc(p.x * w, p.y * h, r, 0, Math.PI * 2);
+      g.arc(p.x * w, p.y * h, r * k, 0, Math.PI * 2);
       g.fill();
     };
     if (this.lastPose) {
       g.strokeStyle = 'rgba(255,200,120,0.8)';
-      g.lineWidth = 2;
+      g.lineWidth = 2 * k;
       const bones = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24]];
       g.beginPath();
       for (const [a, b] of bones) {
@@ -582,7 +591,7 @@ export class CameraController {
     const chains = [[0, 1, 2, 3, 4], [0, 5, 6, 7, 8], [5, 9, 10, 11, 12], [9, 13, 14, 15, 16], [13, 17, 18, 19, 20], [0, 17]];
     for (const hand of this.lastHands) {
       g.strokeStyle = 'rgba(255,255,255,0.9)';
-      g.lineWidth = 2;
+      g.lineWidth = 2 * k;
       g.beginPath();
       for (const ch of chains) {
         ch.forEach((i, k) => (k ? g.lineTo(hand[i].x * w, hand[i].y * h) : g.moveTo(hand[i].x * w, hand[i].y * h)));
