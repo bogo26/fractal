@@ -475,6 +475,14 @@ body.idle .cam * { cursor: none; }
 .actions .act.on span:last-child { color: #fff; }
 .actions .cam-only { display: none; }
 .actions.cam-on .cam-only { display: block; }
+.actions.hand-scene .poses, .actions.hand-scene.cam-on .keys, .actions:not(.hand-scene) .fingers { display: none; }
+/* Finger-played scenes: a live bar per movement, in the colour of its fingertip. */
+.actions .act.live { transition: opacity 0.4s; }
+.actions .act.live > span:last-child { flex: 0 0 66%; }
+.actions .act.live.off { opacity: 0.45; }
+.actions .act.live .tip { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--c); }
+.actions .act.live .bar { display: block; height: 3px; margin-top: 2px; border-radius: 2px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.actions .act.live .bar b { display: block; height: 100%; background: var(--c); transform-origin: left; }
 @media (max-width: 640px) {
   .actions { width: 190px; font-size: 10.5px; top: calc(70px + env(safe-area-inset-top)); right: 10px; max-height: calc(100vh - 170px); }
 }
