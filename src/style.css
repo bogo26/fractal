@@ -489,3 +489,5 @@ body.idle .cam * { cursor: none; }
 @media (max-width: 640px) {
   .actions { width: 190px; font-size: 10.5px; top: calc(70px + env(safe-area-inset-top)); right: 10px; max-height: calc(100vh - 170px); }
 }
+
+.panel .build { margin-top: 10px; font-size: 10.5px; color: var(--muted); text-align: center; }

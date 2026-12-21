@@ -1,5 +1,9 @@
 // Device capabilities that change what the app offers.
 
+declare const __BUILD__: string;
+/** When this version was built (UTC). */
+export const BUILD = __BUILD__;
+
 const coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 
 /** Touch-first device with a small screen (phones; small tablets). */

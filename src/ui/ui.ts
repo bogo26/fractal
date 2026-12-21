@@ -1,3 +1,4 @@
+import { BUILD } from '../device';
 import { icons } from './icons';
 import { DEFAULT_SETTINGS, type Settings } from '../settings';
 import { FINGER_COLORS, type RigValues } from '../input/handrig';
@@ -346,7 +347,7 @@ export class UI {
       p.scrollTop = scroll;
       this.toast('Settings reset to defaults', false, 1600);
     };
-    p.append(resetAll);
+    p.append(resetAll, h('div', 'build', `Version ${BUILD}`));
   }
 
   private modalShell(cls = '') {

@@ -10,7 +10,7 @@ import { Spotify, extractColors } from './input/spotify';
 import { loadSettings, saveSettings, type Settings } from './settings';
 import { UI } from './ui/ui';
 import { DebugPanel } from './ui/debug';
-import { IS_PHONE, CAN_SHARE_TAB } from './device';
+import { BUILD, IS_PHONE, CAN_SHARE_TAB } from './device';
 
 const SCENE_FADE = 2.4; // seconds
 const PALETTE_FADE = 2.0;
@@ -55,6 +55,8 @@ class App {
   private broken = new Set<number>();
   private sceneWatch = 0;
   private contextLost = false;
+  private gpu = '';
+  private frameErrors = 0;
 
   // Deep zoom.
   private deepViews = new Map<number, DeepView>();
@@ -84,6 +86,7 @@ class App {
     this.renderer = new Renderer(this.canvas);
     if (IS_PHONE) this.renderer.scale = 0.45;
     this.renderer.resize();
+    this.gpu = this.renderer.gpu;
     this.camera = new CameraController(this.controls, {
       nextPalette: () => this.nextPalette('gesture'),
       hype: () => {
@@ -158,6 +161,11 @@ class App {
     this.bindContextLoss();
     const crashed = SCENES.findIndex((s) => s.id === localStorage.getItem('fractal.trying'));
     if (crashed >= 0) this.broken.add(crashed);
+    const failed = sessionStorage.getItem('fractal.failed');
+    if (failed) {
+      sessionStorage.removeItem('fractal.failed');
+      this.report(`${failed} stopped the graphics chip, so the page was reloaded`);
+    }
     if (!this.canShow(this.scene, true)) this.scene = this.prevScene = 0;
     this.watchScene(this.scene);
     this.applySceneLimits();
@@ -218,6 +226,12 @@ class App {
     this.ui.setHandScene(on);
   }
 
+  /** Problems a person may need to send us stay up long enough for a screenshot. */
+  private report(what: string, e?: unknown) {
+    const why = e ? `: ${(e as Error).message.slice(0, 220)}` : '.';
+    this.ui.toast(`${what}${why} [${this.gpu}, version ${BUILD}]`, true, 20000);
+  }
+
   /** Can this device draw the scene? Says why when it can't, instead of stopping the app. */
   private canShow(i: number, tell: boolean) {
     try {
@@ -226,7 +240,7 @@ class App {
     } catch (e) {
       console.error(e);
       this.broken.add(i);
-      if (tell) this.ui.toast(`${SCENES[i].name} can't run on this device: ${(e as Error).message.slice(0, 160)}`, true, 9000);
+      if (tell) this.report(`${SCENES[i].name} can't run on this device`, e);
       return false;
     }
   }
@@ -251,6 +265,14 @@ class App {
       e.preventDefault();
       this.contextLost = true;
       this.broken.add(this.scene);
+      this.report(`The graphics chip stopped on ${SCENES[this.scene].name}. Restarting it`);
+      // Some phones never hand it back; a fresh page does.
+      const failed = SCENES[this.scene].name;
+      setTimeout(() => {
+        if (!this.contextLost) return;
+        sessionStorage.setItem('fractal.failed', failed);
+        location.replace(location.pathname + '?skipintro');
+      }, 5000);
     });
     this.canvas.addEventListener('webglcontextrestored', () => {
       const scale = Math.max(0.28, this.renderer.scale * 0.6);
@@ -259,10 +281,8 @@ class App {
       this.renderer.resize();
       this.contextLost = false;
       if (this.broken.has(this.scene)) {
-        const name = SCENES[this.scene].name;
         this.selectScene(0, 'auto');
         this.sceneMix = 1;
-        this.ui.toast(`${name} was too heavy for this device, so I switched scenes.`, true, 7000);
       }
     });
   }
@@ -736,11 +756,26 @@ class App {
 
   // ---------------------------------------------------------------- frame
 
+  /** Keeps the picture running whatever a single frame does: an error moves to a safe scene and says why. */
   private loop = (nowMs: number) => {
+    requestAnimationFrame(this.loop);
+    try {
+      this.frame(nowMs);
+      this.frameErrors = 0;
+    } catch (e) {
+      console.error(e);
+      if (this.frameErrors++) return;
+      this.report(`${SCENES[this.scene].name} failed`, e);
+      this.broken.add(this.scene);
+      if (this.scene !== 0) this.selectScene(0, 'auto');
+      this.sceneMix = 1;
+    }
+  };
+
+  private frame(nowMs: number) {
     if (this.contextLost) {
       // Nothing can be drawn until the browser gives the graphics back.
       this.last = nowMs;
-      requestAnimationFrame(this.loop);
       return;
     }
     const dt = Math.min(0.1, Math.max(0.001, (nowMs - this.last) / 1000));
@@ -912,8 +947,7 @@ class App {
         autoScenes: this.settings.autoScenes,
       });
     }
-    requestAnimationFrame(this.loop);
-  };
+  }
 
   private toggleDebug() {
     this.debug.toggle();

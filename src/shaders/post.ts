@@ -101,6 +101,9 @@ void main() {
   float f = exp(-dot(d, d) * 5.0) * uStirAmt;
   c -= uStir.zw * f * 0.9 * unit / uRes;
   vec3 prev = texture(uPrev, c + 0.5).rgb;
+  // One invalid pixel would otherwise spread through the trails and stay in every scene.
+  if (any(isnan(col)) || any(isinf(col))) col = vec3(0.0);
+  if (any(isnan(prev)) || any(isinf(prev))) prev = vec3(0.0);
   col = max(col, prev * uFeedback * (0.94 + 0.04 * uFlow));
   outColor = vec4(col, 1.0);
 }
