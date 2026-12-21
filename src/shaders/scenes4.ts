@@ -126,7 +126,7 @@ void main() {
   }
 
   // Ring and pinky own the finest layers, which are pure light: straight = embers, bent = ablaze.
-  vec2 lamp = 0.35 + vec2(6.0, 7.0) * vec2(uFoldA.w * uFoldA.w, uFoldB.x * uFoldB.x);
+  vec2 lamp = 0.35 + vec2(3.2, 3.6) * vec2(uFoldA.w * uFoldA.w, uFoldB.x * uFoldB.x);
   float t = 0.05 + 0.08 * hash12(gl_FragCoord.xy), layer = 0.0;
   vec3 e;
   vec3 lightBig = vec3(0.0);
