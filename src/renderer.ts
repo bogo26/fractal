@@ -171,6 +171,13 @@ export class Renderer {
     this.feedback = [this.makeTarget(sw, sh, true), this.makeTarget(sw, sh, true)];
   }
 
+  /** The graphics chip's name, for error messages. */
+  get gpu(): string {
+    const gl = this.gl;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    return String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? 'unknown');
+  }
+
   get isHDR() {
     return this.hdr;
   }
