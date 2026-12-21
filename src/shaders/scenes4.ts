@@ -1,3 +1,4 @@
+import { IS_PHONE } from '../device';
 import { FINGER_COLORS } from '../input/handrig';
 import { COMMON } from './common';
 import type { SceneDef } from './scenes';
@@ -11,7 +12,15 @@ const rgb = (hex: string) => `vec3(${[1, 3, 5].map((i) => Math.pow(parseInt(hex.
 // The camera sits at the origin and the tunnel streams past it, so every parameter can
 // change at any moment without the distance already flown jumping.
 // ---------------------------------------------------------------------------
+// The folds are the same for every pixel, so the rig works them out once per frame. That also
+// avoids writable global arrays, which some phone graphics drivers can't compile.
 const living = COMMON + /* glsl */ `
+#define STEPS ${IS_PHONE ? 34 : 64}
+#define FINE_REACH ${IS_PHONE ? '3.5' : '7.0'}
+#define REACH ${IS_PHONE ? '9.0' : '14.0'}
+uniform mat3 uTurn[5]; // how each layer is folded
+uniform vec3 uOff[5];  // how far apart its parts sit
+uniform vec3 uSize;    // size of the parts
 uniform vec4 uFoldA;   // bend of thumb, index, middle, ring (0..1)
 uniform vec4 uFoldB;   // bend of pinky, sides, twist per unit, width
 uniform vec2 uBend;    // where the tunnel curves (-1..1)
@@ -21,16 +30,10 @@ uniform vec4 uGlowA;   // light of each layer: thumb, index, middle, ring
 uniform float uGlowB;  // ... and pinky
 
 #define PI 3.14159265359
-#define LAYERS 5
-const vec3 FINGER[LAYERS] = vec3[](${FINGER_COLORS.map(rgb).join(', ')});
 
 float gR;              // tunnel radius
 float gPart;           // size of the parts
 float gSide;           // half the angle of one wall
-mat3 gTurn[LAYERS];     // how each layer is folded
-vec3 gOff[LAYERS];
-float gGlow[LAYERS];
-vec3 gSize;
 
 vec2 centre(float z) {
   return uBend * z * z * 0.075 / (1.0 + 0.09 * z);
@@ -68,18 +71,18 @@ float map(vec3 p, bool fine, out float layer, out vec3 e) {
   layer = 0.0;
   e = q;
   for (int i = 0; i < 3; i++) {
-    q = gTurn[i] * (abs(q) - gOff[i]);
-    float di = sdPart(q, gSize) / s + open;
+    q = uTurn[i] * (abs(q) - uOff[i]);
+    float di = sdPart(q, uSize) / s + open;
     gBig[i] = di;
-    if (di < d) { d = di; layer = float(i); e = q / gSize; }
+    if (di < d) { d = di; layer = float(i); e = q / uSize; }
     q *= 1.7;
     s *= 1.7;
   }
   if (fine) {
-    q = gTurn[3] * (abs(q) - gOff[3]);
-    gFine.x = sdPart(q, gSize) / s + open;
-    q = gTurn[4] * (abs(q * 1.7) - gOff[4]);
-    gFine.y = sdPart(q, gSize) / (s * 1.7) + open;
+    q = uTurn[3] * (abs(q) - uOff[3]);
+    gFine.x = sdPart(q, uSize) / s + open;
+    q = uTurn[4] * (abs(q * 1.7) - uOff[4]);
+    gFine.y = sdPart(q, uSize) / (s * 1.7) + open;
   }
   return d;
 }
@@ -91,25 +94,16 @@ vec3 calcNormal(vec3 p, float h) {
                    k.yxy * map(p + k.yxy * h, false, l, e) + k.xxx * map(p + k.xxx * h, false, l, e));
 }
 
+// A layer's own colour, or its finger's colour while that finger moves.
+vec3 tint(float t, vec3 finger, float glow) {
+  return mix(pal(t), finger * 1.8, clamp(glow, 0.0, 0.85)) * (1.0 + 2.5 * glow);
+}
+
 void main() {
   vec2 uv = screenUV();
   gR = mix(0.6, 1.9, uFoldB.w) * (1.0 + 0.05 * uBass);
   gPart = mix(0.75, 1.75, uFoldB.w);
   gSide = PI / mix(3.0, 9.0, uFoldB.y);
-  float bend[LAYERS] = float[](uFoldA.x, uFoldA.y, uFoldA.z, uFoldA.w, uFoldB.x);
-  gGlow = float[](uGlowA.x, uGlowA.y, uGlowA.z, uGlowA.w, uGlowB);
-  for (int i = 0; i < LAYERS; i++) {
-    float f = bend[i], fi = float(i);
-    // Big layers swing less, since they carry all the smaller ones with them.
-    mat2 xy = rot2(0.1 + f * (1.3 + 0.25 * fi) + 0.04 * uMid * sin(uTime + fi));
-    mat2 xz = rot2(f * (0.75 + 0.15 * fi));
-    // First the turn in xy, then the one in xz, as a single matrix.
-    gTurn[i] = mat3(xz[0].x, 0.0, xz[0].y, 0.0, 1.0, 0.0, xz[1].x, 0.0, xz[1].y) *
-               mat3(xy[0], 0.0, xy[1], 0.0, 0.0, 0.0, 1.0);
-    // Bending also pulls a layer's parts in towards each other.
-    gOff[i] = vec3(0.38, 0.44, 0.55) * (1.0 - 0.5 * f);
-  }
-  gSize = vec3(vec2(mix(0.012, 0.16, uStuff.y * uStuff.y)), 0.5) * (1.0 + 0.12 * uBeat);
 
   // Look into the curve, so the way ahead stays in view.
   vec3 fw = normalize(vec3(uBend * 0.3 + clamp(uPan * 0.25, -0.8, 0.8) + uTilt * vec2(0.5, 0.4), 1.0));
@@ -120,10 +114,12 @@ void main() {
   vec3 rd = normalize(uv.x * rt + uv.y * up + fov * fw);
 
   float hue = uRide.w * 0.55;
-  vec3 tint[LAYERS];
-  for (int i = 0; i < LAYERS; i++) {
-    tint[i] = mix(pal(0.42 + float(i) * 0.17 + hue), FINGER[i] * 1.8, clamp(gGlow[i], 0.0, 0.85)) * (1.0 + 2.5 * gGlow[i]);
-  }
+  vec3 finger0 = ${rgb(FINGER_COLORS[0])}, finger1 = ${rgb(FINGER_COLORS[1])}, finger2 = ${rgb(FINGER_COLORS[2])};
+  vec3 tint0 = tint(0.42 + hue, finger0, uGlowA.x);
+  vec3 tint1 = tint(0.59 + hue, finger1, uGlowA.y);
+  vec3 tint2 = tint(0.76 + hue, finger2, uGlowA.z);
+  vec3 tint3 = tint(0.93 + hue, ${rgb(FINGER_COLORS[3])}, uGlowA.w);
+  vec3 tint4 = tint(1.10 + hue, ${rgb(FINGER_COLORS[4])}, uGlowB);
 
   // Ring and pinky own the finest layers, which are pure light: straight = embers, bent = ablaze.
   vec2 lamp = 0.35 + vec2(3.2, 3.6) * vec2(uFoldA.w * uFoldA.w, uFoldB.x * uFoldB.x);
@@ -132,13 +128,13 @@ void main() {
   vec3 lightBig = vec3(0.0);
   vec2 lightFine = vec2(0.0);
   bool hit = false;
-  for (int i = 0; i < 64; i++) {
+  for (int i = 0; i < STEPS; i++) {
     // Far away the finest layers are smaller than a pixel, so skip them.
-    bool fine = t < 7.0;
+    bool fine = t < FINE_REACH;
     float d = map(rd * t, fine, layer, e);
     if (d < 0.003 * t) { hit = true; }
     float st = fine ? min(d, min(gFine.x, gFine.y) + 0.012 + 0.012 * t) : d;
-    st = clamp(st * 0.8, 0.005 * t, 0.7);
+    st = clamp(st * 0.8, ${IS_PHONE ? '0.01' : '0.005'} * t, 0.7);
     // Every layer glows like a neon tube: light gathers along the way.
     float fade = exp(-0.3 * t) * st;
     vec3 x = max(gBig, 0.0) / (0.004 + 0.0016 * t);
@@ -147,14 +143,14 @@ void main() {
     if (fine) {
       vec2 y = max(gFine, 0.0) / (0.0022 + 0.0016 * t);
       y = 1.0 + y * y;
-      lightFine += fade / (y * sqrt(y)) * smoothstep(7.0, 5.0, t);
+      lightFine += fade / (y * sqrt(y)) * (1.0 - smoothstep(FINE_REACH - 2.0, FINE_REACH, t));
     }
     t += st;
-    if (hit || t > 14.0) break;
+    if (hit || t > REACH) break;
   }
   lightBig *= vec3(2.6, 2.4, 2.2);
   lightFine *= lamp * 1.2;
-  vec3 neon = tint[0] * lightBig.x + tint[1] * lightBig.y + tint[2] * lightBig.z + tint[3] * lightFine.x + tint[4] * lightFine.y;
+  vec3 neon = tint0 * lightBig.x + tint1 * lightBig.y + tint2 * lightBig.z + tint3 * lightFine.x + tint4 * lightFine.y;
 
   float far = 1.0 - exp(-0.02 * t * t);
   // The light at the end of the tunnel.
@@ -166,7 +162,9 @@ void main() {
     vec3 n = calcNormal(p, 0.0012 * t);
     float dif = clamp(dot(n, -rd), 0.0, 1.0);
     float side = 0.5 + 0.5 * dot(n, normalize(vec3(0.5, 0.8, -0.3)));
-    int li = int(layer);
+    // The nearest layer's colours (only the three big layers are solid).
+    vec3 lit = layer < 0.5 ? tint0 : layer < 1.5 ? tint1 : tint2;
+    vec3 flash = layer < 0.5 ? finger0 * uGlowA.x : layer < 1.5 ? finger1 * uGlowA.y : finger2 * uGlowA.z;
     float ride = p.z * 0.03;
     col = pal(0.12 + layer * 0.1 + ride + hue + 0.15 * side) * (0.05 + 0.6 * dif * dif + 0.32 * side * side);
     col += pal(0.5 + hue) * pow(1.0 - dif, 3.0) * 0.3;
@@ -174,8 +172,8 @@ void main() {
     vec3 b = abs(e);
     float edge = max(min(b.x, b.y), max(min(b.x, b.z), min(b.y, b.z)));
     float line = smoothstep(0.86 - 0.05 * t, 1.0, edge) * (1.0 - uStuff.z);
-    col += tint[li] * line * (0.5 + 0.8 * uHigh + 0.6 * uBeat);
-    col += FINGER[li] * gGlow[li] * 0.4;
+    col += lit * line * (0.5 + 0.8 * uHigh + 0.6 * uBeat);
+    col += flash * 0.4;
     // Rings of light run down the walls on the beat.
     float ring = exp(-abs(fract(p.z * 0.22 - uTime * 0.5) - 0.5) * 26.0);
     col += pal(0.3 + hue) * ring * (0.08 + 0.6 * uBeat);

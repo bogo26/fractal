@@ -51,6 +51,10 @@ class App {
   private autopilot = false;
   private hype = 0;
   private slowLevel = 0;
+  /** Scenes this device failed to draw; auto-change skips them. */
+  private broken = new Set<number>();
+  private sceneWatch = 0;
+  private contextLost = false;
 
   // Deep zoom.
   private deepViews = new Map<number, DeepView>();
@@ -151,6 +155,11 @@ class App {
     if (params.has('debug') || localStorage.getItem('fractal.debug') === '1') this.debug.toggle(true);
     const startScene = Number(params.get('scene'));
     if (startScene >= 1 && startScene <= SCENES.length) this.scene = this.prevScene = startScene - 1;
+    this.bindContextLoss();
+    const crashed = SCENES.findIndex((s) => s.id === localStorage.getItem('fractal.trying'));
+    if (crashed >= 0) this.broken.add(crashed);
+    if (!this.canShow(this.scene, true)) this.scene = this.prevScene = 0;
+    this.watchScene(this.scene);
     this.applySceneLimits();
     this.ui.setScene(this.scene, SCENES[this.scene].name, this.palettes[this.paletteIndex].name);
     this.applyHandMode();
@@ -178,8 +187,10 @@ class App {
 
   selectScene(i: number, why: 'ui' | 'gesture' | 'auto' | 'key') {
     if (i === this.scene && this.sceneMix >= 1) return;
+    if (!this.canShow(i, why !== 'auto')) return;
     this.prevScene = this.scene;
     this.scene = i;
+    this.watchScene(i);
     this.sceneMix = 0;
     this.lastSceneChange = this.clock;
     // Each scene frames itself, so start from a clean view.
@@ -189,6 +200,11 @@ class App {
     this.controls.target.panY = 0;
     this.applySceneLimits();
     this.applyHandMode();
+    // The heaviest scene starts coarse on phones; auto quality sharpens it if there's headroom.
+    if (IS_PHONE && SCENES[i].hands && this.settings.quality === 'auto') {
+      this.renderer.scale = Math.min(this.renderer.scale, 0.3);
+      this.renderer.resize();
+    }
     if (SCENES[i].deep) this.deepView(i).home();
     this.diveState = 'off';
     this.ui.setScene(i, SCENES[i].name, this.palettes[this.paletteIndex].name);
@@ -200,6 +216,55 @@ class App {
     const on = !!SCENES[this.scene].hands;
     this.camera.handsOnly = on;
     this.ui.setHandScene(on);
+  }
+
+  /** Can this device draw the scene? Says why when it can't, instead of stopping the app. */
+  private canShow(i: number, tell: boolean) {
+    try {
+      this.renderer.prepare(i);
+      return true;
+    } catch (e) {
+      console.error(e);
+      this.broken.add(i);
+      if (tell) this.ui.toast(`${SCENES[i].name} can't run on this device: ${(e as Error).message.slice(0, 160)}`, true, 9000);
+      return false;
+    }
+  }
+
+  /**
+   * Leave a note while a scene settles in. If the page dies before the note is cleared, the next
+   * visit knows which scene did it and keeps auto-change away from it.
+   */
+  private watchScene(i: number) {
+    clearTimeout(this.sceneWatch);
+    try {
+      localStorage.setItem('fractal.trying', SCENES[i].id);
+      this.sceneWatch = window.setTimeout(() => localStorage.removeItem('fractal.trying'), 8000);
+    } catch {
+      /* storage unavailable */
+    }
+  }
+
+  /** The graphics chip gave up (usually too much work at once): start it again, lighter. */
+  private bindContextLoss() {
+    this.canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.contextLost = true;
+      this.broken.add(this.scene);
+    });
+    this.canvas.addEventListener('webglcontextrestored', () => {
+      const scale = Math.max(0.28, this.renderer.scale * 0.6);
+      this.renderer = new Renderer(this.canvas);
+      this.renderer.scale = scale;
+      this.renderer.resize();
+      this.contextLost = false;
+      if (this.broken.has(this.scene)) {
+        const name = SCENES[this.scene].name;
+        this.selectScene(0, 'auto');
+        this.sceneMix = 1;
+        this.ui.toast(`${name} was too heavy for this device, so I switched scenes.`, true, 7000);
+      }
+    });
   }
 
   private applySceneLimits() {
@@ -556,6 +621,8 @@ class App {
 
   private bindInput() {
     window.addEventListener('resize', () => this.renderer.resize());
+    // Leaving normally is not a crash.
+    window.addEventListener('pagehide', () => localStorage.removeItem('fractal.trying'));
     const c = this.canvas;
     // One pointer drags; two pointers (touch) pinch to zoom and twist to rotate.
     c.addEventListener('pointerdown', (e) => {
@@ -670,6 +737,12 @@ class App {
   // ---------------------------------------------------------------- frame
 
   private loop = (nowMs: number) => {
+    if (this.contextLost) {
+      // Nothing can be drawn until the browser gives the graphics back.
+      this.last = nowMs;
+      requestAnimationFrame(this.loop);
+      return;
+    }
     const dt = Math.min(0.1, Math.max(0.001, (nowMs - this.last) / 1000));
     this.last = nowMs;
     this.clock += dt;
@@ -733,7 +806,7 @@ class App {
         mouse: [s.shapeX, s.shapeY, s.shapeZ, s.shapeW],
         bass: a.bass,
       });
-      sceneUniforms[handScene] = rig.uniforms();
+      sceneUniforms[handScene] = rig.uniforms({ time: this.time, mid: a.mid, beat: Math.min(1, a.beat + this.hype * 0.6) });
       this.ui.setHandValues(rig.value, rig.count);
     }
 
@@ -759,6 +832,7 @@ class App {
       const drop = a.active && a.bass > 0.85 && this.slowLevel < 0.4 && sinceChange > 20;
       if (sinceChange > (this.fly ? 40 : AUTO_SCENE_EVERY) || drop) {
         let next = (this.scene + 1) % SCENES.length;
+        while (this.broken.has(next) && next !== this.scene) next = (next + 1) % SCENES.length;
         this.selectScene(next, 'auto');
         if (Math.random() < 0.35) this.nextPalette('auto');
       }

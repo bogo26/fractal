@@ -275,9 +275,25 @@ export class HandRig {
     return 0.55 * this.value.twist;
   }
 
-  uniforms(): Uniforms {
+  uniforms(o: { time: number; mid: number; beat: number }): Uniforms {
     const v = this.value;
+    const folds: Uniforms = {};
+    [v.fold0, v.fold1, v.fold2, v.fold3, v.fold4].forEach((f, i) => {
+      // Big layers swing less, since they carry all the smaller ones with them.
+      const a = 0.1 + f * (1.3 + 0.25 * i) + 0.04 * o.mid * Math.sin(o.time + i);
+      const b = f * (0.75 + 0.15 * i);
+      const ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b);
+      // First the turn in xy, then the one in xz, as one matrix (column by column).
+      folds[`uTurn[${i}]`] = [cb * ca, -sa, -sb * ca, cb * sa, ca, -sb * sa, sb, 0, cb];
+      // Bending also pulls a layer's parts in towards each other.
+      const pull = 1 - 0.5 * f;
+      folds[`uOff[${i}]`] = [0.38 * pull, 0.44 * pull, 0.55 * pull];
+    });
+    const pulse = 1 + 0.12 * o.beat;
+    const thick = (0.012 + 0.148 * v.thick * v.thick) * pulse;
     return {
+      ...folds,
+      uSize: [thick, thick, 0.5 * pulse],
       uFoldA: [v.fold0, v.fold1, v.fold2, v.fold3],
       uFoldB: [v.fold4, v.sides, this.twist, v.width],
       uBend: [v.bendX, v.bendY],
