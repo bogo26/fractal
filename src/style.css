@@ -270,6 +270,8 @@ input[type='range']::-moz-range-thumb {
   place-items: center;
   border-radius: 9px;
   background: var(--glass);
+  cursor: nesw-resize;
+  touch-action: none;
   transition: opacity 0.6s ease, background 0.15s;
 }
 .cam-size:hover { background: rgba(255, 95, 180, 0.35); }
@@ -279,6 +281,8 @@ input[type='range']::-moz-range-thumb {
 .cam.large canvas { width: min(640px, 45vw, calc((100vh - 190px) * var(--aspect))); }
 /* Phones held sideways: use the height up to the top edge. */
 @media (max-height: 480px) { .cam.large canvas { width: min(45vw, calc((100vh - 118px) * var(--aspect))); } }
+/* A size you dragged to, kept inside the window. */
+.cam.large.sized canvas { width: min(var(--cam-width), 100vw - 38px, calc((100vh - 118px) * var(--aspect))); }
 body.idle .cam:not(.large) { opacity: 0; }
 body.idle .cam-size { opacity: 0; }
 body.idle .cam * { cursor: none; }
@@ -408,6 +412,7 @@ body.idle .cam * { cursor: none; }
   .cam { left: 10px; bottom: calc(74px + env(safe-area-inset-bottom)); }
   .cam canvas { width: 132px; }
   .cam.large canvas { width: min(100vw - 20px, 42vh * var(--aspect)); }
+  .cam.large.sized canvas { width: min(var(--cam-width), 100vw - 22px, calc((100vh - 118px - env(safe-area-inset-bottom)) * var(--aspect))); }
   .cam .status { font-size: 10px; }
   .cam:not(.large) .status { max-width: 132px; }
   .now-playing { max-width: calc(100vw - 36px); }

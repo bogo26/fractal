@@ -9,6 +9,8 @@ export interface UIHandlers {
   audio: (kind: AudioSourceKind | 'off', file?: File) => void;
   toggleCamera: () => void;
   toggleLargeCamera: () => void;
+  /** `width` is a share of the window width; `done` when the drag ends. */
+  resizeCamera: (width: number, done: boolean) => void;
   toggleAuto: () => void;
   toggleFly: () => void;
   settingsChanged: (s: Settings) => void;
@@ -197,7 +199,7 @@ export class UI {
     this.camCanvas.height = 240;
     this.camStatus = h('div', 'status');
     this.camSizeBtn = h('button', 'cam-size');
-    this.camSizeBtn.onclick = () => handlers.toggleLargeCamera();
+    this.bindCameraResize();
     this.camBox.append(this.camCanvas, this.camStatus, this.camSizeBtn);
     container.insertBefore(this.camBox, this.hud);
 
@@ -401,7 +403,7 @@ export class UI {
         <span><kbd>T</kbd></span><span>Tap a beat</span>
         <span><kbd>A</kbd></span><span>Auto-change scenes</span>
         <span><kbd>C</kbd></span><span>Camera on/off</span>
-        <span><kbd>V</kbd></span><span>Large camera view, always on screen</span>
+        <span><kbd>V</kbd></span><span>Large camera view, always on screen (drag its corner button to resize)</span>
         <span><kbd>R</kbd></span><span>Reset view</span>
         <span><kbd>H</kbd></span><span>Hide the interface</span>
         <span><kbd>D</kbd> <kbd>\`</kbd></span><span>Debug mode (also <code>?debug</code> in the URL)</span>
@@ -546,11 +548,51 @@ export class UI {
     this.camBox.classList.toggle('show', on && this.settings.showCamera);
   }
 
+  /** Tap the corner button to switch size, or drag it to resize. */
+  private bindCameraResize() {
+    const b = this.camSizeBtn;
+    let start: { id: number; x: number; y: number; w: number } | null = null;
+    let dragged = false;
+    b.addEventListener('pointerdown', (e) => {
+      if (start || e.button !== 0) return;
+      start = { id: e.pointerId, x: e.clientX, y: e.clientY, w: this.camCanvas.clientWidth };
+      dragged = false;
+      b.setPointerCapture(e.pointerId);
+    });
+    b.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== start?.id) return;
+      const dx = e.clientX - start.x, dy = e.clientY - start.y;
+      if (!dragged && Math.hypot(dx, dy) < 8) return;
+      dragged = true;
+      // The box is pinned at its bottom-left, so its corner slides along the picture's diagonal.
+      const aspect = this.camCanvas.width / this.camCanvas.height;
+      const wanted = start.w + (aspect * (dx * aspect - dy)) / (aspect * aspect + 1);
+      this.handlers.resizeCamera(Math.min(1, Math.max(110, wanted) / window.innerWidth), false);
+    });
+    const end = (e: PointerEvent) => {
+      if (e.pointerId !== start?.id) return;
+      start = null;
+      if (!dragged) return;
+      // Store the size actually shown, which the window may have limited.
+      this.handlers.resizeCamera(this.camCanvas.clientWidth / window.innerWidth, true);
+    };
+    b.addEventListener('pointerup', end);
+    b.addEventListener('pointercancel', end);
+    b.onclick = (e) => {
+      // A drag also ends in a click; keyboard clicks (detail 0) are always a tap.
+      if (dragged && e.detail !== 0) return;
+      this.handlers.toggleLargeCamera();
+    };
+  }
+
   setCameraView(showPreview: boolean, large: boolean) {
     this.camBox.classList.toggle('show', this.cameraOn && showPreview);
     this.camBox.classList.toggle('large', large);
+    const width = this.settings.cameraWidth;
+    this.camBox.classList.toggle('sized', width > 0);
+    this.camBox.style.setProperty('--cam-width', `${width * 100}vw`);
     this.camSizeBtn.innerHTML = large ? icons.shrink : icons.enlarge;
-    this.camSizeBtn.title = large ? 'Small camera view (V)' : 'Large camera view, always on screen (V)';
+    this.camSizeBtn.title = large ? 'Small camera view (V). Drag to resize' : 'Large camera view, always on screen (V). Drag to resize';
     this.camSizeBtn.setAttribute('aria-label', 'Large camera view');
     this.camSizeBtn.setAttribute('aria-pressed', String(large));
     this.syncToggle('showCamera', showPreview);

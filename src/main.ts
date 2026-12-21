@@ -109,6 +109,7 @@ class App {
         audio: (kind, file) => void this.setAudio(kind, file),
         toggleCamera: () => void this.toggleCamera(),
         toggleLargeCamera: () => this.toggleLargeCamera(),
+        resizeCamera: (width, done) => this.resizeCamera(width, done),
         toggleAuto: () => this.toggleAuto(),
         toggleFly: () => this.toggleFly(),
         settingsChanged: (s) => this.applySettings(s),
@@ -418,6 +419,15 @@ class App {
     if (!this.ui.cameraOn) {
       this.ui.toast(`Large camera view ${s.largeCamera ? 'on. Press C to start the camera.' : 'off'}`, false, 2000);
     }
+  }
+
+  /** Dragging the preview's corner: any size you pull it to becomes the large view. */
+  private resizeCamera(width: number, done: boolean) {
+    const s = this.settings;
+    s.cameraWidth = width;
+    s.largeCamera = true;
+    this.ui.setCameraView(s.showCamera, true);
+    if (done) saveSettings(s);
   }
 
   /** Fly mode: an endless forward flight that keeps going while you steer and sculpt. */

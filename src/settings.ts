@@ -15,6 +15,8 @@ export interface Settings {
   showCamera: boolean;
   /** Enlarged camera preview that stays on screen when the interface fades. */
   largeCamera: boolean;
+  /** Width of the large camera view as a share of the window, set by dragging. 0 = automatic. */
+  cameraWidth: number;
   /** On-screen list of everything you can do. */
   showActions: boolean;
   /** 0..1 */
@@ -45,6 +47,7 @@ export const DEFAULT_SETTINGS: Settings = {
   body: !IS_PHONE,
   showCamera: true,
   largeCamera: false,
+  cameraWidth: 0,
   // Phones have little room, so the list starts hidden there.
   showActions: !IS_PHONE,
   // A little smoother than the original fixed values.

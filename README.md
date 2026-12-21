@@ -10,7 +10,7 @@ Endless fractals in the browser that dance to your music and follow your hands, 
 - **Flow and colour** (Settings): *Liquid flow* sets how trails curl and drift, how much the picture ripples, and how long flicks glide; *Colour richness* boosts saturation. Deep scenes add relief lighting and stripe detail; 3D scenes colour by orbit traps.
 - **Music reactive**: listens to another browser tab (e.g. the Spotify web player), the microphone, or an audio file. Bass, mids, highs and beats drive zoom, shape, colour and glow; tempo is estimated live.
 - **Camera control**: MediaPipe hand, face and pose tracking, entirely on your device.
-- **Large camera view** (button on the preview, `V`, or Settings): enlarges the camera preview and keeps it on screen while the rest of the interface fades away.
+- **Large camera view** (button on the preview, `V`, or Settings): enlarges the camera preview and keeps it on screen while the rest of the interface fades away. Drag the button to resize it; tap it to switch between small and large.
 - **Spotify extras** (optional): now playing, play / skip, and a palette taken from the album art.
 - **Adjustable smoothing** (Settings): *Sound smoothing* sets how fast levels and beat flashes rise and fall; *Camera smoothing* filters hand, head, mouth and body tracking with a One Euro filter (steady when you hold still, responsive when you move fast).
 - Auto quality, auto scene changes (timed and on drops), keyboard, mouse and touch controls.
