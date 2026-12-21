@@ -8,6 +8,7 @@ import {
 import wasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.js?url';
 import wasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
 import { Controls, clamp } from '../controls';
+import { FINGER_COLORS, HandRig } from './handrig';
 import { OneEuro, OneEuro2 } from './smoothing';
 
 const MODELS = {
@@ -189,6 +190,10 @@ export class CameraController {
   lastPose: NormalizedLandmark[] | null = null;
   status = '';
   jaw = 0;
+  /** Finger-by-finger control for scenes that use it. */
+  readonly rig = new HandRig();
+  /** Set by scenes played with the fingers: poses do nothing, and face and body are ignored. */
+  handsOnly = false;
   /** Per-hand gesture names from the last frame (for the debug view). */
   lastGestures: string[] = [];
 
@@ -217,6 +222,7 @@ export class CameraController {
     this.smoothing = clamp(s, 0, 1);
     for (const f of [this.tiltX, this.tiltY, this.jawF, this.motionF]) f.setStrength(this.smoothing);
     for (const t of this.handTracks) t.setStrength(this.smoothing);
+    this.rig.setSmoothing(this.smoothing);
   }
 
   /** Match hands to tracks from previous frames, filter their positions and debounce gestures. */
@@ -324,11 +330,24 @@ export class CameraController {
       const hdt = clamp(t - this.lastDetectT, 0.001, 0.1);
       this.lastDetectT = t;
       const aspect = this.video.videoWidth / Math.max(1, this.video.videoHeight) || 4 / 3;
+      // Always fed, so the rig is ready the moment its scene fades in.
+      this.rig.feed(r.landmarks.map((lm, i) => ({ lm, world: r.worldLandmarks[i] })), aspect, now);
       const hands = this.smoothHands(r.landmarks.map((lm) => readHand(lm, aspect)), t);
       this.lastGestures = hands.map((h) => h.gesture);
-      this.applyHands(hands, now, hdt);
+      if (this.handsOnly) this.playHands(hands, now);
+      else this.applyHands(hands, now, hdt);
     } else {
       this.lastHands = [];
+    }
+    if (this.handsOnly) {
+      // Skipping face and body also leaves more time for tracking the fingers.
+      this.lastFace = null;
+      this.lastPose = null;
+      this.prevPose = null;
+      this.jaw = 0;
+      this.controls.target.tiltX = 0;
+      this.controls.target.tiltY = 0;
+      return;
     }
     // Stagger the heavier models across frames to keep the visuals smooth.
     if (this.options.face && this.face && this.frame % 2 === 0) {
@@ -358,6 +377,16 @@ export class CameraController {
   private toScreen(p: Pt): [number, number] {
     const unit = Math.min(innerWidth, innerHeight);
     return [((p.x - 0.5) * innerWidth) / unit, (-(p.y - 0.5) * innerHeight) / unit];
+  }
+
+  /** Finger-played scenes: no poses, only the stir; the rig does the rest. */
+  private playHands(hands: HandState[], now: number) {
+    this.trackStir(hands, now);
+    this.dragFrom = null;
+    this.openRef = null;
+    this.twoHandStart = null;
+    this.trackHold(null, now);
+    this.status = this.rig.status;
   }
 
   applyHands(hands: HandState[], now: number, dt = 1 / 30) {
@@ -580,7 +609,7 @@ export class CameraController {
       for (let i = 0; i < this.lastFace.length; i += 6) dot(this.lastFace[i], 0.8, 'rgba(160,220,255,0.7)');
     }
     const chains = [[0, 1, 2, 3, 4], [0, 5, 6, 7, 8], [5, 9, 10, 11, 12], [9, 13, 14, 15, 16], [13, 17, 18, 19, 20], [0, 17]];
-    for (const hand of this.lastHands) {
+    this.lastHands.forEach((hand, n) => {
       g.strokeStyle = 'rgba(255,255,255,0.9)';
       g.lineWidth = 2;
       g.beginPath();
@@ -588,8 +617,10 @@ export class CameraController {
         ch.forEach((i, k) => (k ? g.lineTo(hand[i].x * w, hand[i].y * h) : g.moveTo(hand[i].x * w, hand[i].y * h)));
       }
       g.stroke();
-      [4, 8, 12, 16, 20].forEach((i) => dot(hand[i], 3, '#ff6ad5'));
-    }
+      // Finger-played scenes: each fingertip shows the colour of the layer it folds.
+      const first = this.handsOnly && this.rig.roles[n] === 0;
+      [4, 8, 12, 16, 20].forEach((i, f) => dot(hand[i], first ? 5 : 3, first ? FINGER_COLORS[f] : this.handsOnly ? '#fff' : '#ff6ad5'));
+    });
     g.restore();
   }
 }

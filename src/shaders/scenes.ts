@@ -2,6 +2,7 @@ import { COMMON } from './common';
 import { SCENES_2 } from './scenes2';
 import { JULIA_DEEP, MANDEL_DEEP } from './deep';
 import { SCENES_3 } from './scenes3';
+import { SCENES_4 } from './scenes4';
 
 export interface SceneDef {
   id: string;
@@ -21,6 +22,8 @@ export interface SceneDef {
   flight?: number;
   /** Pan limits [minX, maxX, minY, maxY] that keep the subject in view. */
   panLimit?: [number, number, number, number];
+  /** Played with the fingers through the hand rig (input/handrig.ts); face and body are ignored. */
+  hands?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -306,4 +309,4 @@ const DEEP_DIVE: SceneDef = {
   endless: true,
 };
 
-export const SCENES: SceneDef[] = [...BASE, ...SCENES_2, DEEP_DIVE, ...SCENES_3];
+export const SCENES: SceneDef[] = [...BASE, ...SCENES_2, DEEP_DIVE, ...SCENES_3, ...SCENES_4];

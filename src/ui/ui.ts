@@ -1,5 +1,6 @@
 import { icons } from './icons';
 import { DEFAULT_SETTINGS, type Settings } from '../settings';
+import { FINGER_COLORS, type RigValues } from '../input/handrig';
 import type { NowPlaying } from '../input/spotify';
 import type { AudioSourceKind } from '../input/audio';
 
@@ -41,6 +42,7 @@ export class UI {
   private flyBtn: HTMLButtonElement;
   private actions!: HTMLElement;
   private actionGesture = '';
+  private handBars: { key: keyof RigValues; bar: HTMLElement; row: HTMLElement; second: boolean }[] = [];
   private spotifyBtn: HTMLButtonElement;
   private meterBar: HTMLElement;
   private panel: HTMLElement;
@@ -368,6 +370,17 @@ export class UI {
         <span class="g">Hold a peace sign</span><span>Next palette</span>
         <span class="g">Hold a thumbs up</span><span>Fly mode on / off: an endless dive</span>
       </div>
+      <h4>Living Tunnel (scene 12): every finger counts</h4>
+      <p>No poses here, and your face is ignored. Each finger and each hand movement drives its own part of the fractal, all at once.</p>
+      <div class="help-grid">
+        <span class="g">First hand, fingers</span><span>Each finger folds one layer: thumb the biggest shapes, pinky the finest detail</span>
+        <span class="g">First hand, fan</span><span>Number of walls</span>
+        <span class="g">First hand, move / tilt</span><span>Curves the tunnel / winds it up</span>
+        <span class="g">First hand, push / pull</span><span>Tunnel width</span>
+        <span class="g">Second hand, fingers</span><span>Thumb stretch, index thickness, middle roundness, ring ripples, pinky colour</span>
+        <span class="g">Second hand, height</span><span>Flight speed</span>
+        <span class="g">Both hands</span><span>Pull apart to open the tunnel, tilt like a wheel to wind it up</span>
+      </div>
       <h4>Face & body</h4>
       <div class="help-grid">
         <span class="g">Turn / nod head</span><span>Tilt and orbit the view</span>
@@ -383,7 +396,7 @@ export class UI {
       </div>
       <h4>Keyboard & mouse</h4>
       <div class="help-grid">
-        <span><kbd>1</kbd>–<kbd>0</kbd> <kbd>-</kbd> <kbd>←</kbd><kbd>→</kbd></span><span>Pick / cycle fractals</span>
+        <span><kbd>1</kbd>–<kbd>0</kbd> <kbd>-</kbd> <kbd>=</kbd> <kbd>←</kbd><kbd>→</kbd></span><span>Pick / cycle fractals</span>
         <span><kbd>Z</kbd></span><span>Fly mode: endless zoom (steer to look around)</span>
         <span><kbd>P</kbd></span><span>Next palette</span>
         <span><kbd>Drag</kbd> <kbd>Wheel</kbd> <kbd>↑</kbd><kbd>↓</kbd></span><span>Pan and zoom (flick to glide)</span>
@@ -547,7 +560,7 @@ export class UI {
     const row = (g: string, what: string, gesture = '') =>
       `<div class="act"${gesture ? ` data-g="${gesture}"` : ''}><span class="k">${g}</span><span>${what}</span></div>`;
     const hands =
-      `<div class="act-sec cam-only"><h4>Hands</h4>` +
+      `<div class="act-sec cam-only poses"><h4>Hands</h4>` +
       row('Open palm', 'Sculpt: move, fan, claw', 'open') +
       row('Palm push / pull', 'Zoom in / out', 'open') +
       row('Palm twist', 'Rotate', 'open') +
@@ -557,21 +570,21 @@ export class UI {
       row('Two hands', 'Zoom + rotate', 'two') +
       row('Hold peace', 'Next palette', 'peace') +
       row('Hold thumbs up', 'Fly mode', 'thumbs') +
-      `</div><div class="act-sec cam-only"><h4>Face & body</h4>` +
+      `</div><div class="act-sec cam-only poses"><h4>Face & body</h4>` +
       row('Turn head', 'Tilt the view') +
       row('Open mouth', 'Glow') +
       row('Dance', 'Energy') +
       row('Hands above head', 'Hype burst') +
       `</div>`;
     const touch =
-      `<div class="act-sec"><h4>Touch</h4>` +
+      `<div class="act-sec keys"><h4>Touch</h4>` +
       row('Drag', 'Pan (flick to glide)') +
       row('Pinch / twist', 'Zoom / rotate') +
       row('Tap scene number', 'Next scene') +
       row('∞ Fly', 'Endless zoom') +
       `</div>`;
     const keys =
-      `<div class="act-sec"><h4>Keys & mouse</h4>` +
+      `<div class="act-sec keys"><h4>Keys & mouse</h4>` +
       row('Drag / wheel', 'Pan / zoom') +
       row('Shift + drag', 'Sculpt') +
       row('Shift + wheel', 'Spread') +
@@ -585,8 +598,46 @@ export class UI {
       row('H', 'Hide all') +
       row('?', 'Help') +
       `</div>`;
-    el.innerHTML = hands + (this.device.phone ? touch : keys);
+    // Finger-played scenes: one row per movement, with a live bar.
+    const live = (key: keyof RigValues, k: string, what: string, second = false, color = '#fff') =>
+      `<div class="act live" data-key="${key}"${second ? ' data-second' : ''} style="--c:${color}"><span class="k"><i class="tip"></i>${k}</span><span>${what}<i class="bar"><b></b></i></span></div>`;
+    const names = ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky'];
+    const sizes = ['Folds the biggest shapes', 'Folds the big shapes', 'Folds the medium shapes', 'Folds the small shapes', 'Folds the finest detail'];
+    const fingers =
+      `<div class="act-sec cam-only fingers"><h4>First hand: shape</h4>` +
+      names.map((n, i) => live(`fold${i}` as 'fold0', n, sizes[i], false, FINGER_COLORS[i])).join('') +
+      live('sides', 'Fan fingers', 'Number of walls') +
+      live('bendX', 'Move', 'Curves the tunnel') +
+      live('width', 'Push / pull', 'Tunnel width') +
+      live('twist', 'Tilt', 'Winds it up') +
+      `</div><div class="act-sec cam-only fingers"><h4>Second hand: material</h4>` +
+      live('length', 'Thumb', 'Stretch', true) +
+      live('thick', 'Index', 'Wires to blocks', true) +
+      live('round', 'Middle', 'Boxes to beads', true) +
+      live('wave', 'Ring', 'Ripples', true) +
+      live('hue', 'Pinky', 'Colour', true) +
+      live('speed', 'Raise / lower', 'Flight speed', true) +
+      `</div>`;
+    el.innerHTML = hands + fingers + (this.device.phone ? touch : keys);
+    el.querySelectorAll<HTMLElement>('.act.live').forEach((row) =>
+      this.handBars.push({ key: row.dataset.key as keyof RigValues, bar: row.querySelector('b')!, row, second: 'second' in row.dataset }),
+    );
     return el;
+  }
+
+  /** Swap the pose list for the finger list. */
+  setHandScene(on: boolean) {
+    this.actions.classList.toggle('hand-scene', on);
+  }
+
+  setHandValues(v: RigValues, hands: number) {
+    if (!this.actions.classList.contains('show')) return;
+    for (const { key, bar, row, second } of this.handBars) {
+      const signed = key === 'bendX' || key === 'twist';
+      const x = signed ? 0.5 + 0.5 * v[key] : v[key];
+      bar.style.transform = `scaleX(${Math.min(1, Math.max(0, x)).toFixed(3)})`;
+      row.classList.toggle('off', hands < (second ? 2 : 1));
+    }
   }
 
   setActionsVisible(on: boolean) {

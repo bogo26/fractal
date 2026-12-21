@@ -214,6 +214,8 @@ export class DebugPanel {
             ['jaw open', c.jaw.toFixed(2)],
             ['motion', this.controls.motionEnergy.toFixed(2)],
             ['status', c.status || '–'],
+            ['fingers 1', c.rig.first.pose?.curl.map((x) => x.toFixed(1)).join(' ') ?? '–'],
+            ['fingers 2', c.rig.second.pose?.curl.map((x) => x.toFixed(1)).join(' ') ?? '–'],
           ]
         : [['running', 'no (press C)']],
     );
