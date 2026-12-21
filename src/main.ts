@@ -151,6 +151,7 @@ class App {
     if (startScene >= 1 && startScene <= SCENES.length) this.scene = this.prevScene = startScene - 1;
     this.applySceneLimits();
     this.ui.setScene(this.scene, SCENES[this.scene].name, this.palettes[this.paletteIndex].name);
+    this.applyHandMode();
     this.ui.setAuto(this.settings.autoScenes);
     this.ui.setCamera(false, this.settings.showCamera);
 
@@ -185,10 +186,18 @@ class App {
     this.controls.target.panX = 0;
     this.controls.target.panY = 0;
     this.applySceneLimits();
+    this.applyHandMode();
     if (SCENES[i].deep) this.deepView(i).home();
     this.diveState = 'off';
     this.ui.setScene(i, SCENES[i].name, this.palettes[this.paletteIndex].name);
     if (why === 'gesture') this.ui.toast(SCENES[i].name, false, 1200);
+  }
+
+  /** Finger-played scenes read the hands their own way and list their own actions. */
+  private applyHandMode() {
+    const on = !!SCENES[this.scene].hands;
+    this.camera.handsOnly = on;
+    this.ui.setHandScene(on);
   }
 
   private applySceneLimits() {
@@ -691,6 +700,18 @@ class App {
     }
     this.loopShift = 0;
     const sceneUniforms = this.updateDeep(dt, idle, a.mid);
+    const rig = this.camera.rig;
+    const handScene = SCENES.findIndex((s) => s.hands);
+    if (this.scene === handScene || (this.prevScene === handScene && this.sceneMix < 1)) {
+      const s = ctl.value;
+      rig.step(dt, this.clock, {
+        rate: 1.3 * this.settings.speed * (0.7 + 0.9 * energy) + (this.fly ? 1.6 * this.flyRate : 0),
+        mouse: [s.shapeX, s.shapeY, s.shapeZ, s.shapeW],
+        bass: a.bass,
+      });
+      sceneUniforms[handScene] = rig.uniforms();
+      this.ui.setHandValues(rig.value, rig.count);
+    }
 
     // How fast we're travelling into the picture (log-zoom per frame), for the speed effects.
     const def = SCENES[this.scene];
@@ -698,7 +719,9 @@ class App {
     let warp = lz - this.prevLogZoom + this.loopShift;
     this.prevLogZoom = lz;
     if (Math.abs(warp) > 0.5) warp = 0;
-    if (def.flight) warp += def.flight * this.settings.speed * (0.7 + 0.9 * energy) * dt;
+    // In the finger-played tunnel the second hand sets the flight speed (0.4 = normal).
+    const pace = def.hands ? 0.15 + 2.1 * rig.value.speed : 1;
+    if (def.flight) warp += pace * def.flight * this.settings.speed * (0.7 + 0.9 * energy) * dt;
     if (this.fly && !def.deep) warp += this.flyRate * dt;
     this.flyPos += warp;
     this.speedSm += (Math.abs(warp) / dt - this.speedSm) * (1 - Math.exp(-dt * 3));
@@ -706,7 +729,9 @@ class App {
     // Scene changes: timed, or on a drop (sudden loudness after a quieter stretch).
     this.slowLevel += (a.level - this.slowLevel) * (1 - Math.exp(-dt / 6));
     const sinceChange = this.clock - this.lastSceneChange;
-    if (this.settings.autoScenes && this.sceneMix >= 1) {
+    // Never switch away while someone is playing the scene with their hands.
+    const playing = def.hands && this.camera.lastHands.length > 0;
+    if (this.settings.autoScenes && this.sceneMix >= 1 && !playing) {
       const drop = a.active && a.bass > 0.85 && this.slowLevel < 0.4 && sinceChange > 20;
       if (sinceChange > (this.fly ? 40 : AUTO_SCENE_EVERY) || drop) {
         let next = (this.scene + 1) % SCENES.length;
