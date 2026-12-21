@@ -75,9 +75,21 @@ export class Renderer {
     this.ensureScene(0);
   }
 
-  /** Compile every scene up front (call while a loading screen shows). */
-  warmAll() {
-    SCENES.forEach((_, i) => this.ensureScene(i));
+  /** Compile every scene in the background, one at a time so the picture keeps moving. */
+  warmAll(i = 0) {
+    if (i >= SCENES.length || this.gl.isContextLost()) return;
+    try {
+      this.ensureScene(i);
+    } catch (e) {
+      // Reported when someone opens the scene; the others must still load.
+      console.warn(`[fractal] ${SCENES[i].name} does not compile here`, e);
+    }
+    setTimeout(() => this.warmAll(i + 1), 30);
+  }
+
+  /** Make sure a scene can be drawn; throws if this device can't compile it. */
+  prepare(i: number) {
+    this.ensureScene(i);
   }
 
   private ensureScene(i: number): Program {
@@ -181,6 +193,7 @@ export class Renderer {
       else if (v.length === 2) gl.uniform2f(loc, v[0], v[1]);
       else if (v.length === 3) gl.uniform3f(loc, v[0], v[1], v[2]);
       else if (v.length === 4) gl.uniform4f(loc, v[0], v[1], v[2], v[3]);
+      else if (v.length === 9) gl.uniformMatrix3fv(loc, false, v);
     }
   }
 
