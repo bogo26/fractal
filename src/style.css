@@ -41,6 +41,8 @@ button {
 .hud {
   position: fixed;
   inset: 0;
+  /* Everything in here is absolutely placed; the padding only lets scripts read the notch sizes. */
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   pointer-events: none;
   transition: opacity 0.6s ease;
 }
@@ -184,6 +186,7 @@ body.idle { cursor: none; }
 /* Settings panel */
 .panel {
   position: absolute;
+  z-index: 2; /* above the actions list, wherever it was moved */
   right: 18px;
   bottom: 80px;
   width: 290px;
@@ -452,20 +455,82 @@ body.idle .cam * { cursor: none; }
   right: calc(18px + env(safe-area-inset-right));
   top: 96px;
   max-height: calc(100vh - 200px);
-  overflow-y: auto;
   display: none;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
   width: 232px;
   font-size: 11.5px;
   line-height: 1.25;
-  scrollbar-width: none;
+}
+/* Moved or resized by hand (left, top and max-height come from the script). */
+.actions.placed { right: auto; z-index: 1; }
+/* The text grows with the width you drag to, so a big list reads from across the room. */
+.actions.sized { width: var(--w); font-size: clamp(9.5px, var(--w) * 11.5 / 232, 26px); }
+.act-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 6px 0 8px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--line);
+  border-radius: var(--radius) var(--radius) 0 0;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.act-head:hover, .actions.dragging .act-head { color: var(--text); background: rgba(255, 255, 255, 0.06); }
+.actions.dragging .act-head { cursor: grabbing; }
+.act-head svg { width: 16px; height: 16px; flex: none; }
+.act-reset { display: none; margin-left: auto; width: 24px; height: 24px; padding: 0; place-items: center; border-radius: 6px; color: var(--accent-2); }
+.actions.placed .act-reset { display: grid; }
+.act-reset:hover { background: rgba(255, 255, 255, 0.1); }
+.act-reset svg { width: 13px; height: 13px; }
+.act-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.act-body.more { -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent); mask-image: linear-gradient(#000 calc(100% - 28px), transparent); }
+.act-list { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px 12px; }
+/* Resize grips: the sides, the bottom and both lower corners. */
+.act-size { position: absolute; touch-action: none; }
+.act-size.w, .act-size.e { top: 30px; bottom: 12px; width: 12px; cursor: ew-resize; }
+.act-size.w { left: -6px; }
+.act-size.e { right: -6px; }
+.act-size.s { left: 12px; right: 12px; bottom: -6px; height: 12px; cursor: ns-resize; }
+.act-size.sw, .act-size.se { bottom: -4px; width: 22px; height: 22px; }
+.act-size.sw { left: -4px; cursor: nesw-resize; }
+.act-size.se { right: -4px; cursor: nwse-resize; }
+/* The visible part of a corner grip. */
+.act-size.sw::after, .act-size.se::after {
+  content: '';
+  position: absolute;
+  bottom: 7px;
+  width: 9px;
+  height: 9px;
+  border-bottom: 2px solid rgba(255, 255, 255, 0.45);
+}
+.act-size.sw::after { left: 7px; border-left: 2px solid rgba(255, 255, 255, 0.45); border-bottom-left-radius: 8px; }
+.act-size.se::after { right: 7px; border-right: 2px solid rgba(255, 255, 255, 0.45); border-bottom-right-radius: 8px; }
+.act-size:hover::after { border-color: var(--accent); }
+@media (pointer: coarse) {
+  .act-head { height: 40px; }
+  .act-reset { width: 40px; height: 40px; margin-right: -6px; }
+  .act-size.w, .act-size.e { top: 40px; bottom: 28px; width: 20px; }
+  .act-size.w { left: -12px; }
+  .act-size.e { right: -12px; }
+  .act-size.s { left: 32px; right: 32px; bottom: -12px; height: 20px; }
+  .act-size.sw, .act-size.se { width: 44px; height: 44px; bottom: -12px; }
+  .act-size.sw { left: -12px; }
+  .act-size.se { right: -12px; }
+  .act-size.sw::after, .act-size.se::after { bottom: 15px; }
+  .act-size.sw::after { left: 15px; }
+  .act-size.se::after { right: 15px; }
 }
 .actions.show { display: flex; }
 .actions h4 {
   margin: 2px 0 4px;
-  font-size: 10px;
+  font-size: 0.87em;
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--muted);
@@ -488,6 +553,8 @@ body.idle .cam * { cursor: none; }
 .actions .act.live .bar b { display: block; height: 100%; background: var(--c); transform-origin: left; }
 @media (max-width: 640px) {
   .actions { width: 190px; font-size: 10.5px; top: calc(70px + env(safe-area-inset-top)); right: 10px; max-height: calc(100vh - 170px); }
+  .actions.placed { right: auto; }
+  .actions.sized { width: var(--w); font-size: clamp(9.5px, var(--w) * 10.5 / 190, 26px); }
 }
 
 .panel .build { margin-top: 10px; font-size: 10.5px; color: var(--muted); text-align: center; }

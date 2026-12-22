@@ -120,6 +120,7 @@ class App {
         toggleAuto: () => this.toggleAuto(),
         toggleFly: () => this.toggleFly(),
         settingsChanged: (s) => this.applySettings(s),
+        saveSettings: () => saveSettings(this.settings),
         spotifyConnect: (id) => void this.spotifyConnect(id),
         spotifyLogout: () => {
           this.spotify.logout();
