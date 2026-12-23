@@ -1,6 +1,17 @@
 // User settings, persisted in localStorage.
 import { IS_PHONE } from './device';
 
+export interface ActionsBox {
+  /** Share of the free width to its left: 0 = left edge, 1 = right edge. */
+  x: number;
+  /** Top edge as a share of the window height. */
+  y: number;
+  /** Pixels. 0 = the usual width. */
+  w: number;
+  /** Pixels. 0 = as tall as its contents. */
+  h: number;
+}
+
 export interface Settings {
   speed: number;
   reactivity: number;
@@ -19,6 +30,8 @@ export interface Settings {
   cameraWidth: number;
   /** On-screen list of everything you can do. */
   showActions: boolean;
+  /** Where you put the actions list and how big you made it. null = its usual corner. */
+  actionsBox: ActionsBox | null;
   /** 0..1 */
   audioSmoothing: number;
   /** 0..1 */
@@ -50,6 +63,7 @@ export const DEFAULT_SETTINGS: Settings = {
   cameraWidth: 0,
   // Phones have little room, so the list starts hidden there.
   showActions: !IS_PHONE,
+  actionsBox: null,
   // A little smoother than the original fixed values.
   audioSmoothing: 0.55,
   cameraSmoothing: 0.6,

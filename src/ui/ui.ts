@@ -1,6 +1,6 @@
 import { BUILD } from '../device';
 import { icons } from './icons';
-import { DEFAULT_SETTINGS, type Settings } from '../settings';
+import { DEFAULT_SETTINGS, type ActionsBox, type Settings } from '../settings';
 import { FINGER_COLORS, type RigValues } from '../input/handrig';
 import type { NowPlaying } from '../input/spotify';
 import type { AudioSourceKind } from '../input/audio';
@@ -16,6 +16,8 @@ export interface UIHandlers {
   toggleAuto: () => void;
   toggleFly: () => void;
   settingsChanged: (s: Settings) => void;
+  /** Store the settings without re-applying them. */
+  saveSettings: () => void;
   spotifyConnect: (clientId: string) => void;
   spotifyLogout: () => void;
   spotifyPlayPause: () => void;
@@ -30,6 +32,12 @@ const h = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', html = ''): 
   if (html) el.innerHTML = html;
   return el;
 };
+
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+
+/** Smallest size the actions list can be dragged to. */
+const ACTIONS_MIN_W = 150;
+const ACTIONS_MIN_H = 100;
 
 export class UI {
   root: HTMLElement;
@@ -47,11 +55,13 @@ export class UI {
   private autoBtn: HTMLButtonElement;
   private flyBtn: HTMLButtonElement;
   private actions!: HTMLElement;
+  private actionsBody!: HTMLElement;
   private actionGesture = '';
   private handBars: { key: keyof RigValues; bar: HTMLElement; row: HTMLElement; second: boolean }[] = [];
   private spotifyBtn: HTMLButtonElement;
   private meterBar: HTMLElement;
   private panel: HTMLElement;
+  private dock: HTMLElement;
   private toasts: HTMLElement;
   private np: HTMLElement;
   private npImg: HTMLImageElement;
@@ -108,7 +118,7 @@ export class UI {
     this.hud.append(st);
 
     // Bottom dock.
-    const dock = h('div', 'dock glass');
+    const dock = (this.dock = h('div', 'dock glass'));
     sceneNames.forEach((name, i) => {
       const b = h('button', 'btn scene-chip', `<span class="num">${i + 1}</span><span class="label">${name}</span>`);
       b.title = `${name} (${'1234567890-='[i] ?? ''})`;
@@ -208,6 +218,7 @@ export class UI {
 
     this.actions = this.buildActions();
     this.hud.append(this.actions);
+    this.bindActionsBox();
 
     this.toasts = h('div', 'toasts');
     this.hud.append(this.toasts);
@@ -403,6 +414,7 @@ export class UI {
       <div class="help-grid">
         <span class="g">Drag</span><span>Pan</span>
         <span class="g">Pinch / twist</span><span>Zoom and rotate</span>
+        <span class="g">Actions list</span><span>Drag its title to move it, its sides or lower corners to resize it (turn it on in Settings)</span>
         <span class="g">Double tap</span><span>Fullscreen (where the browser allows it)</span>
       </div>
       <h4>Keyboard & mouse</h4>
@@ -419,6 +431,7 @@ export class UI {
         <span><kbd>C</kbd></span><span>Camera on/off</span>
         <span><kbd>V</kbd></span><span>Large camera view, always on screen (drag its corner button to resize)</span>
         <span><kbd>R</kbd></span><span>Reset view</span>
+        <span><kbd>Drag</kbd> the actions list</span><span>By its title to move it, by its sides or lower corners to resize it</span>
         <span><kbd>H</kbd></span><span>Hide the interface</span>
         <span><kbd>D</kbd> <kbd>\`</kbd></span><span>Debug mode (also <code>?debug</code> in the URL)</span>
         <span><kbd>F</kbd></span><span>Fullscreen</span>
@@ -685,11 +698,120 @@ export class UI {
       live('hue', 'Pinky', 'Colour', true) +
       live('speed', 'Raise / lower', 'Flight speed', true) +
       `</div>`;
-    el.innerHTML = hands + fingers + (this.device.phone ? touch : keys);
+    el.innerHTML =
+      `<div class="act-head" title="Drag to move">${icons.grip}<span>Actions</span>` +
+      `<button class="act-reset" title="Back to its usual place and size" aria-label="Put the actions list back">${icons.reset}</button></div>` +
+      `<div class="act-body"><div class="act-list">${hands + fingers + (this.device.phone ? touch : keys)}</div></div>` +
+      ['w', 'e', 's', 'sw', 'se'].map((d) => `<i class="act-size ${d}" data-dir="${d}"></i>`).join('');
     el.querySelectorAll<HTMLElement>('.act.live').forEach((row) =>
       this.handBars.push({ key: row.dataset.key as keyof RigValues, bar: row.querySelector('b')!, row, second: 'second' in row.dataset }),
     );
     return el;
+  }
+
+  /** Drag the header to move the list; drag its sides, bottom or lower corners to resize it. */
+  private bindActionsBox() {
+    const el = this.actions;
+    this.actionsBody = el.querySelector<HTMLElement>('.act-body')!;
+    let start: { id: number; x: number; y: number; dir: string; left: number; top: number; w: number; h: number } | null = null;
+    let dragged = false;
+
+    const down = (e: PointerEvent) => {
+      if (start || e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
+      const grip = e.currentTarget as HTMLElement;
+      const r = el.getBoundingClientRect();
+      start = { id: e.pointerId, x: e.clientX, y: e.clientY, dir: grip.dataset.dir ?? '', left: r.left, top: r.top, w: r.width, h: r.height };
+      dragged = false;
+      grip.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    };
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== start?.id) return;
+      const dx = e.clientX - start.x, dy = e.clientY - start.y;
+      if (!dragged && Math.hypot(dx, dy) < 4) return;
+      dragged = true;
+      el.classList.add('dragging');
+      const { dir } = start;
+      const area = this.actionsArea();
+      const old = this.settings.actionsBox;
+      const box: ActionsBox = { x: 0, y: 0, w: old?.w ?? 0, h: old?.h ?? 0 };
+      let { left, top, w } = start;
+      if (!dir) {
+        left = clamp(left + dx, area.left, area.right - w);
+        top = clamp(top + dy, area.top, area.bottom - start.h);
+      } else if (dir.includes('e')) {
+        box.w = w = clamp(w + dx, ACTIONS_MIN_W, area.right - left);
+      } else if (dir.includes('w')) {
+        const right = left + w;
+        box.w = w = clamp(w - dx, ACTIONS_MIN_W, right - area.left);
+        left = right - w;
+      }
+      box.x = clamp((left - area.left) / Math.max(1, area.right - area.left - w), 0, 1);
+      box.y = top / window.innerHeight;
+      if (dir.includes('s')) box.h = clamp(start.h + dy, ACTIONS_MIN_H, area.bottom - top);
+      this.settings.actionsBox = box;
+      this.placeActions();
+      // Pulled past its last row: let it follow its contents, which change with the camera and scene.
+      if (dir.includes('s') && this.actionsBody.scrollHeight <= this.actionsBody.clientHeight) box.h = 0;
+    };
+    const end = (e: PointerEvent) => {
+      if (e.pointerId !== start?.id) return;
+      start = null;
+      el.classList.remove('dragging');
+      if (dragged) this.handlers.saveSettings();
+    };
+    el.querySelectorAll<HTMLElement>('.act-head, .act-size').forEach((grip) => {
+      grip.addEventListener('pointerdown', down);
+      grip.addEventListener('pointermove', move);
+      grip.addEventListener('pointerup', end);
+      grip.addEventListener('pointercancel', end);
+    });
+    el.querySelector<HTMLButtonElement>('.act-reset')!.onclick = () => {
+      this.settings.actionsBox = null;
+      this.placeActions();
+      this.handlers.saveSettings();
+    };
+    this.actionsBody.addEventListener('scroll', () => this.markActionsOverflow(), { passive: true });
+    window.addEventListener('resize', () => this.placeActions());
+    // The rows change with the camera and scene, so keep the list inside the window as it grows.
+    new ResizeObserver(() => this.placeActions()).observe(el.querySelector('.act-list')!);
+  }
+
+  /** Where the actions list may go: the window, minus notches and the dock. */
+  private actionsArea() {
+    const gap = 8;
+    const inset = getComputedStyle(this.hud);
+    return {
+      left: gap + parseFloat(inset.paddingLeft),
+      top: gap + parseFloat(inset.paddingTop),
+      right: window.innerWidth - gap - parseFloat(inset.paddingRight),
+      bottom: this.dock.offsetTop - gap,
+    };
+  }
+
+  /** Put the actions list where the settings say, kept inside the window. */
+  private placeActions() {
+    const el = this.actions;
+    const box = this.settings.actionsBox;
+    el.classList.toggle('placed', !!box);
+    el.classList.toggle('sized', !!box?.w);
+    if (!box) {
+      el.removeAttribute('style');
+    } else if (el.offsetWidth) {
+      const area = this.actionsArea();
+      const room = area.bottom - area.top;
+      if (box.w) el.style.setProperty('--w', `${clamp(box.w, ACTIONS_MIN_W, area.right - area.left)}px`);
+      el.style.maxHeight = `${box.h ? Math.min(box.h, room) : room}px`;
+      el.style.left = `${area.left + box.x * Math.max(0, area.right - area.left - el.offsetWidth)}px`;
+      el.style.top = `${clamp(box.y * window.innerHeight, area.top, area.bottom - el.offsetHeight)}px`;
+    }
+    this.markActionsOverflow();
+  }
+
+  /** Fade the last rows while there is more to scroll to. */
+  private markActionsOverflow() {
+    const b = this.actionsBody;
+    b.classList.toggle('more', b.scrollTop + b.clientHeight < b.scrollHeight - 2);
   }
 
   /** Swap the pose list for the finger list. */
@@ -709,6 +831,7 @@ export class UI {
 
   setActionsVisible(on: boolean) {
     this.actions.classList.toggle('show', on);
+    this.placeActions();
   }
 
   /** Camera on: show the hand section and light up the gesture being made. */

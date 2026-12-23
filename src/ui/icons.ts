@@ -20,6 +20,7 @@ export const icons = {
   next: svg('<path d="M6 6v12l9-6zM18 6v12"/>'),
   play: svg('<path d="M7 5v14l12-7z"/>'),
   pause: svg('<path d="M8 5v14M16 5v14"/>'),
+  grip: svg('<path d="M8 9h.01M12 9h.01M16 9h.01M8 15h.01M12 15h.01M16 15h.01"/>'),
   reset: svg('<path d="M4 12a8 8 0 1 0 2.3-5.7"/><path d="M4 4v5h5"/>'),
   close: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
   shuffle: svg('<path d="M4 7h3c4 0 6 10 10 10h3M4 17h3c1.5 0 2.7-1.4 3.7-3M14 10c1-1.7 2-3 3-3h3"/><path d="M18 5l2 2-2 2M18 15l2 2-2 2"/>'),
